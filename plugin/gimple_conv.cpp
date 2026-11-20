@@ -10123,6 +10123,10 @@ void Converter::emit_called_function(tree decl, tree lhs, std::vector<tree>& arg
 	  tree arg_expr = arg_exprs[param_number];
 	  auto [arg, arg_indef] = tree2inst_indef(arg_expr);
 	  bb->build_inst(Op::UB, is_invalid_arg_pointer(arg));
+
+	  // Our restrict handling does not handle called functions correctly.
+	  if (TYPE_RESTRICT(TREE_TYPE(decl)))
+	    throw Not_implemented("restrict pointer argument in called function");
 	}
     }
 
