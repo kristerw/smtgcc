@@ -14,7 +14,7 @@ using namespace std::string_literals;
 
 namespace smtgcc {
 
-const std::array<Inst_info, 128> inst_info{{
+const std::array<Inst_info, 129> inst_info{{
   // Integer Comparison
   {"eq", Op::EQ, Inst_class::icomparison, true, true},
   {"ne", Op::NE, Inst_class::icomparison, true, true},
@@ -36,6 +36,7 @@ const std::array<Inst_info, 128> inst_info{{
   {"is_inf", Op::IS_INF, Inst_class::iunary, true, false},
   {"is_nan", Op::IS_NAN, Inst_class::iunary, true, false},
   {"is_noncanonical_nan", Op::IS_NONCANONICAL_NAN, Inst_class::iunary, true, false},
+  {"is_subnormal", Op::IS_SUBNORMAL, Inst_class::iunary, true, false},
   {"mov", Op::MOV, Inst_class::iunary, true, false},
   {"neg", Op::NEG, Inst_class::iunary, true, false},
   {"not", Op::NOT, Inst_class::iunary, true, false},

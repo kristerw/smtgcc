@@ -63,6 +63,7 @@ enum class Op : uint8_t {
   IS_INF,
   IS_NAN,
   IS_NONCANONICAL_NAN,
+  IS_SUBNORMAL,
   MOV,
   NEG,
   NOT,
@@ -237,7 +238,7 @@ struct Inst_info {
   bool is_commutative;
 };
 
-extern const std::array<Inst_info, 128> inst_info;
+extern const std::array<Inst_info, 129> inst_info;
 
 enum class Function_role {
   src, tgt, ver

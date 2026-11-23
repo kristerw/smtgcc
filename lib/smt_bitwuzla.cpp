@@ -377,6 +377,12 @@ void Converter::build_bv_unary_smt(const Inst *inst)
 	inst2bool.emplace(inst, res);
 	return;
       }
+    case Op::IS_SUBNORMAL:
+      {
+	Term arg1 = inst_as_fp(inst->args[0]);
+	inst2bool.emplace(inst, tm.mk_term(Kind::FP_IS_SUBNORMAL, {arg1}));
+	return;
+      }
     default:
       break;
     }

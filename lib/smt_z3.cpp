@@ -353,6 +353,13 @@ void Converter::build_bv_unary_smt(const Inst *inst)
 	return;
       }
       break;
+    case Op::IS_SUBNORMAL:
+      {
+	z3::expr farg1 = inst_as_fp(inst->args[0]);
+	z3::expr is_inf = z3::expr(ctx, Z3_mk_fpa_is_subnormal(ctx, farg1));
+	inst2bool.emplace(inst, is_inf);
+      }
+      break;
     case Op::MOV:
       inst2bv.emplace(inst, arg1);
       break;
