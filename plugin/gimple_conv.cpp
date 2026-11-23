@@ -316,6 +316,7 @@ struct Converter {
   Inst *is_invalid_arg_pointer(Inst *ptr);
   void emit_called_function(tree decl, tree lhs, std::vector<tree>& arg_exprs,
 			    bool is_cfn_assume = false);
+  void process_scope_blocks(tree scope);
   Function *process_function();
 };
 
@@ -10239,6 +10240,32 @@ void Converter::emit_called_function(tree decl, tree lhs, std::vector<tree>& arg
     }
 }
 
+// GCC keeps restrict information in the aliasing oracle when a function
+// having restrict pointer arguments is inlined. But the information is
+// not visible in the GIMPLE IR, so smtgcc reports false alarms when GCC
+// is optimizing based on that knowledge. We therefore report "not
+// implemented" if a function having restrict pointer arguments has been
+// inlined into the current function.
+void Converter::process_scope_blocks(tree scope)
+{
+  if (BLOCK_ABSTRACT_ORIGIN(scope))
+    {
+      tree origin = block_ultimate_origin(scope);
+      if (origin && DECL_P(origin))
+	{
+	  tree fntype = TREE_TYPE(origin);
+	  for (tree t = TYPE_ARG_TYPES(fntype); t; t = TREE_CHAIN(t))
+	    {
+	      tree arg_type = TREE_VALUE(t);
+	      if (POINTER_TYPE_P(arg_type) && TYPE_RESTRICT(arg_type))
+		throw Not_implemented("inlined restrict pointer");
+	    }
+	}
+    }
+  for (tree t = BLOCK_SUBBLOCKS(scope); t; t = BLOCK_CHAIN(t))
+    process_scope_blocks(t);
+}
+
 Function *Converter::process_function()
 {
   calls_in_progress.insert(fun);
@@ -10261,6 +10288,7 @@ Function *Converter::process_function()
     init_bb->build_inst(Op::UB, init_bb->value_inst(1, 1));
 
   bb = init_bb;
+  process_scope_blocks(DECL_INITIAL(fun->decl));
   process_func_args();
   process_variables();
 
