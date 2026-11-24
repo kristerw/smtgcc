@@ -124,14 +124,15 @@ enum class Op : uint8_t {
   ZEXT,
 
   // Memory state
+  GET_MEM_STATE,
   MEMORY,
   MEM_ARRAY,
   MEM_FLAG_ARRAY,
   MEM_INDEF_ARRAY,
   MEM_SIZE_ARRAY,
+  SET_MEM_STATE,
 
   // Load/store
-  FREE,
   GET_MEM_FLAG,
   GET_MEM_FLAG_AS1,
   GET_MEM_FLAG_BE,
@@ -160,6 +161,7 @@ enum class Op : uint8_t {
   SET_MEM_INDEF_AS1,
   SET_MEM_INDEF_BE,
   SET_MEM_INDEF_LE,
+  SET_MEM_SIZE,
   STORE,
   STORE_AS1,
   STORE_BE,
@@ -215,6 +217,7 @@ enum class Inst_class : uint8_t {
 
   // Memory
   mem_nullary,
+  mem_unary,
   mem_ternary,
   ls_unary,
   ls_binary,
@@ -238,7 +241,7 @@ struct Inst_info {
   bool is_commutative;
 };
 
-extern const std::array<Inst_info, 129> inst_info;
+extern const std::array<Inst_info, 131> inst_info;
 
 enum class Function_role {
   src, tgt, ver

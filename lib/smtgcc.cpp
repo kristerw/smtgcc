@@ -14,7 +14,7 @@ using namespace std::string_literals;
 
 namespace smtgcc {
 
-const std::array<Inst_info, 129> inst_info{{
+const std::array<Inst_info, 131> inst_info{{
   // Integer Comparison
   {"eq", Op::EQ, Inst_class::icomparison, true, true},
   {"ne", Op::NE, Inst_class::icomparison, true, true},
@@ -97,14 +97,15 @@ const std::array<Inst_info, 129> inst_info{{
   {"zext", Op::ZEXT, Inst_class::conv, true, false},
 
   // Memory state
+  {"get_mem_state", Op::GET_MEM_STATE, Inst_class::mem_nullary, true, false},
   {"memory", Op::MEMORY, Inst_class::mem_ternary, true, false},
   {"mem_array", Op::MEM_ARRAY, Inst_class::mem_nullary, true, false},
   {"mem_flag_array", Op::MEM_FLAG_ARRAY, Inst_class::mem_nullary, true, false},
   {"mem_indef_array", Op::MEM_INDEF_ARRAY, Inst_class::mem_nullary, true, false},
   {"mem_size_array", Op::MEM_SIZE_ARRAY, Inst_class::mem_nullary, true, false},
+  {"set_mem_state", Op::SET_MEM_STATE, Inst_class::mem_unary, false, false},
 
   // Load/store
-  {"free", Op::FREE, Inst_class::ls_unary, false, false},
   {"get_mem_flag", Op::GET_MEM_FLAG, Inst_class::ls_unary, true, false},
   {"get_mem_flag_as1", Op::GET_MEM_FLAG_AS1, Inst_class::ls_unary, true, false},
   {"get_mem_flag_be", Op::GET_MEM_FLAG_BE, Inst_class::ls_binary, true, false},
@@ -133,6 +134,7 @@ const std::array<Inst_info, 129> inst_info{{
   {"set_mem_indef_as1", Op::SET_MEM_INDEF_AS1, Inst_class::ls_binary, false, false},
   {"set_mem_indef_be", Op::SET_MEM_INDEF_BE, Inst_class::ls_binary, false, false},
   {"set_mem_indef_le", Op::SET_MEM_INDEF_LE, Inst_class::ls_binary, false, false},
+  {"set_mem_size", Op::SET_MEM_SIZE, Inst_class::ls_binary, false, false},
   {"store", Op::STORE, Inst_class::ls_binary, false, false},
   {"store_as1", Op::STORE_AS1, Inst_class::ls_binary, false, false},
   {"store_be", Op::STORE_BE, Inst_class::ls_binary, false, false},
@@ -268,6 +270,7 @@ Inst *create_inst(Op op, Inst *arg)
 {
   assert(inst_info[(int)op].iclass == Inst_class::iunary
 	 || inst_info[(int)op].iclass == Inst_class::funary
+	 || inst_info[(int)op].iclass == Inst_class::mem_unary
 	 || inst_info[(int)op].iclass == Inst_class::ls_unary
 	 || inst_info[(int)op].iclass == Inst_class::reg_unary
 	 || inst_info[(int)op].iclass == Inst_class::solver_unary);

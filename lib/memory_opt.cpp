@@ -247,6 +247,10 @@ void sort_stores(Basic_block *bb)
 
       while (curr_inst)
 	{
+	  if (curr_inst->op == Op::GET_MEM_STATE
+	      || curr_inst->op == Op::SET_MEM_STATE)
+	    break;
+
 	  if (curr_inst->op == Op::LOAD || curr_inst->op == Op::STORE)
 	    {
 	      if (may_alias(curr_inst, stores))

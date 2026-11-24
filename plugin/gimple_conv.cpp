@@ -5066,7 +5066,9 @@ void Converter::process_cfn_assume(gimple *stmt)
   std::vector<tree> arg_exprs;
   for (int i = 1; i < num_args; i++)
     arg_exprs.push_back(gimple_call_arg(stmt, i));
+  Inst *mem_state = bb->build_inst(Op::GET_MEM_STATE);
   emit_called_function(fndecl, NULL_TREE, arg_exprs, true);
+  bb->build_inst(Op::SET_MEM_STATE, mem_state);
 }
 
 void Converter::process_cfn_assume_aligned(gimple *stmt)
@@ -10198,7 +10200,11 @@ void Converter::emit_called_function(tree decl, tree lhs, std::vector<tree>& arg
     if (fun2local_ids.contains(fun))
       {
 	for (auto& id : fun2local_ids[fun])
-	  bb->build_inst(Op::FREE, bb->value_inst(id, module->ptr_id_bits));
+	  {
+	    Inst *id_inst = bb->value_inst(id, module->ptr_id_bits);
+	    Inst *zero = bb->value_inst(0, module->ptr_offset_bits);
+	    bb->build_inst(Op::SET_MEM_SIZE, id_inst, zero);
+	  }
       }
     init_bb->build_br_inst(func->bbs[first_func_bb_idx]);
   }

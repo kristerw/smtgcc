@@ -3383,7 +3383,7 @@ void simplify_mem(Function *func)
 	    case Op::IS_UB_MEM_OVERLAP:
 	      res = simplify_is_ub_mem_overlap(inst);
 	      break;
-	    case Op::FREE:
+	    case Op::SET_MEM_SIZE:
 	      // Remove the size value for an ID when the size changes -- we
 	      // are iterating in reverse post order, so this prevents use
 	      // of incorrect values.
@@ -3397,6 +3397,10 @@ void simplify_mem(Function *func)
 		}
 	      else
 		id2size.clear();
+	      res = inst;
+	      break;
+	    case Op::SET_MEM_STATE:
+	      id2size.clear();
 	      res = inst;
 	      break;
 	    case Op::MEMORY:

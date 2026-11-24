@@ -175,6 +175,16 @@ public:
   }
 };
 
+struct Mem_state
+{
+  Inst *size;
+  Inst *mem;
+  Inst *indef;
+  Inst *indef_as1;
+  Inst *flag;
+  Inst *flag_as1;
+};
+
 // Convert the IR of a function to a form having essentially 1-1
 // correspondence to what the SMT solver is using. In particular
 // eliminate control flow, and change the memory operations to use
@@ -214,6 +224,10 @@ class Converter : Simplify_config {
   std::map<Basic_block *, Inst *> bb2memory_as1;
   std::map<Basic_block *, Inst *> bb2memory_flag_as1;
   std::map<Basic_block *, Inst *> bb2memory_indef_as1;
+
+  // Used by Op::GET_MEM_STATE/Op::SET_MEM_STATE to save/restore the
+  // full memory state.
+  std::map<Inst *, Mem_state> inst2mem_state;
 
   // List of the mem_id for the constant memory blocks.
   std::vector<Inst *> const_ids;
@@ -2313,12 +2327,12 @@ void Converter::convert(Basic_block *bb, Inst *inst, Function_role role)
       bb2memory_indef_as1[bb] = array;
       return;
     }
-  else if (inst->op == Op::FREE)
+  else if (inst->op == Op::SET_MEM_SIZE)
     {
       Inst *array = bb2memory_size.at(bb);
-      Inst *arg1 = translate.at(inst->args[0]);
-      Inst *zero = value_inst(0, module->ptr_offset_bits);
-      array = build_inst(Op::ARRAY_SET_SIZE, array, arg1, zero);
+      Inst *id = translate.at(inst->args[0]);
+      Inst *value = translate.at(inst->args[1]);
+      array = build_inst(Op::ARRAY_SET_SIZE, array, id, value);
       bb2memory_size[bb] = array;
       return;
     }
@@ -2362,10 +2376,10 @@ void Converter::convert(Basic_block *bb, Inst *inst, Function_role role)
     {
        std::map<Inst *, std::pair<Inst *, Inst *>> cache;
        Inst *array = bb2memory_size.at(bb);
-       Inst *addr = translate.at(inst->args[0]);
-       std::tie(new_inst, array) = simplify_array_access(array, addr, cache);
+       Inst *id = translate.at(inst->args[0]);
+       std::tie(new_inst, array) = simplify_array_access(array, id, cache);
        if (!new_inst)
-	 new_inst = build_inst(Op::ARRAY_GET_SIZE, array, addr);
+	 new_inst = build_inst(Op::ARRAY_GET_SIZE, array, id);
     }
   else if (inst->op == Op::IS_CONST_MEM)
     {
@@ -2484,6 +2498,29 @@ void Converter::convert(Basic_block *bb, Inst *inst, Function_role role)
 	      build_inst(Op::TGT_EXIT, arg1, arg2);
 	    }
 	}
+      return;
+    }
+  else if (inst->op == Op::GET_MEM_STATE)
+    {
+      Mem_state mem_state;
+      mem_state.size = bb2memory_size[bb];
+      mem_state.mem = bb2memory[bb];
+      mem_state.indef = bb2memory_indef[bb];
+      mem_state.indef_as1 = bb2memory_indef_as1[bb];
+      mem_state.flag = bb2memory_flag[bb];
+      mem_state.flag_as1 = bb2memory_flag_as1[bb];
+      inst2mem_state[inst] = mem_state;
+      return;
+    }
+  else if (inst->op == Op::SET_MEM_STATE)
+    {
+      Mem_state mem_state = inst2mem_state.at(inst->args[0]);
+      bb2memory_size[bb] = mem_state.size;
+      bb2memory[bb] = mem_state.mem;
+      bb2memory_indef[bb] = mem_state.indef;
+      bb2memory_indef_as1[bb] = mem_state.indef_as1;
+      bb2memory_flag[bb] = mem_state.flag;
+      bb2memory_flag_as1[bb] = mem_state.flag_as1;
       return;
     }
   else
