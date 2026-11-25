@@ -17,16 +17,18 @@ enum class Arch {
 
 struct CommonState {
   CommonState(Arch arch = Arch::gimple);
+  uint64_t next_local_mem_id();
+  uint64_t next_global_mem_id();
 
-  // ID 0 - reserved for NULL
-  //    1 - reserved for anonymous memory
-  int64_t id_local = 0;
-  int64_t id_global = 2;
   std::map<tree, int64_t> decl2id;
   std::vector<smtgcc::Inst*> restrict_ids;
 
-  int64_t ptr_id_min;
-  int64_t ptr_id_max;
+  // ID 0 - reserved for NULL
+  //    1 - reserved for anonymous memory
+  uint64_t id_global;
+  uint64_t id_local;
+  uint64_t max_id_global;
+  uint64_t max_id_local;
 
   int64_t symbolic_id = 0;
 

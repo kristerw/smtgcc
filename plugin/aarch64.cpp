@@ -318,7 +318,7 @@ void build_return(aarch64_state *rstate, Function *src_func, function *fun)
       // The the value is passed in memory, where the address is specified
       // by x8.
       Module *module = rstate->module;
-      Inst *id = bb->value_inst(rstate->next_local_id++, module->ptr_id_bits);
+      Inst *id = rstate->next_local_mem_id();
       Inst *mem_size = bb->value_inst(ret_bitsize / 8, module->ptr_offset_bits);
       Inst *flags = bb->value_inst(0, 32);
       Basic_block *entry_bb = rstate->entry_bb;
@@ -371,7 +371,7 @@ Inst *param_in_mem(Basic_block *bb, aarch64_state *rstate, Inst *value)
   if ((value->bitsize & 7) != 0)
     value = bb->build_inst(Op::ZEXT, value, (value->bitsize + 7) & ~7);
   Module *module = rstate->module;
-  Inst *id = bb->value_inst(rstate->next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate->next_local_mem_id();
   Inst *mem_size = bb->value_inst(value->bitsize / 8, module->ptr_offset_bits);
   Inst *flags = bb->value_inst(0, 32);
   Inst *mem = bb->build_inst(Op::MEMORY, id, mem_size, flags);
@@ -452,9 +452,10 @@ aarch64_state setup_aarch64_function(CommonState *state, Function *src_func, fun
     }
 
   // Set up the stack.
-  rstate.next_local_id = ((int64_t)-1) << (module->ptr_id_bits - 1);
+  rstate.id_local = state->id_local;
+  rstate.max_id_local = state->max_id_local;
   assert(stack_size < (((uint64_t)1) << module->ptr_offset_bits));
-  Inst *id = bb->value_inst(rstate.next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(stack_size, module->ptr_offset_bits);
   Inst *flags = bb->value_inst(0, 32);
   Inst *stack = bb->build_inst(Op::MEMORY, id, mem_size, flags);

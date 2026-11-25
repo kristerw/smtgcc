@@ -716,6 +716,8 @@ struct Aarch64RegIdx {
 };
 
 struct aarch64_state {
+  Inst *next_local_mem_id();
+
   std::vector<Inst *> registers;
 
   // The memory instruction corresponding to each symbol.
@@ -731,7 +733,8 @@ struct aarch64_state {
   uint32_t reg_bitsize;
   uint32_t freg_bitsize;
   std::vector<MemoryObject> memory_objects;
-  int next_local_id;
+  uint64_t id_local;
+  uint64_t max_id_local;
   int64_t symbolic_id;
 };
 Function *parse_aarch64(std::string const& file_name, aarch64_state *state);
@@ -759,6 +762,8 @@ struct BpfRegIdx {
 };
 
 struct bpf_state {
+  Inst *next_local_mem_id();
+
   std::vector<Inst *> registers;
 
   // The memory instruction corresponding to each symbol.
@@ -772,7 +777,8 @@ struct bpf_state {
   Basic_block *return_bb;
   Basic_block *abort_bb;
   std::vector<MemoryObject> memory_objects;
-  int next_local_id;
+  uint64_t id_local;
+  uint64_t max_id_local;
   int64_t symbolic_id;
 };
 Function *parse_bpf(std::string const& file_name, bpf_state *state);
@@ -832,6 +838,8 @@ struct M68kRegIdx {
 };
 
 struct m68k_state {
+  Inst *next_local_mem_id();
+
   std::vector<Inst *> registers;
 
   // The memory instruction corresponding to each symbol.
@@ -845,7 +853,8 @@ struct m68k_state {
   Basic_block *return_bb;
   Basic_block *abort_bb;
   std::vector<MemoryObject> memory_objects;
-  int next_local_id;
+  uint64_t id_local;
+  uint64_t max_id_local;
   int64_t symbolic_id;
 };
 Function *parse_m68k(std::string const& file_name, m68k_state *state);
@@ -962,6 +971,8 @@ struct RiscvRegIdx {
 };
 
 struct riscv_state {
+  Inst *next_local_mem_id();
+
   std::vector<Inst *> registers;
 
   // The memory instruction corresponding to each symbol.
@@ -978,7 +989,8 @@ struct riscv_state {
   uint32_t freg_bitsize;
   uint32_t vreg_bitsize;
   std::vector<MemoryObject> memory_objects;
-  int next_local_id;
+  uint64_t id_local;
+  uint64_t max_id_local;
   int64_t symbolic_id;
 };
 Function *parse_riscv(std::string const& file_name, riscv_state *state);
@@ -1041,6 +1053,8 @@ struct ShRegIdx {
 };
 
 struct sh_state {
+  Inst *next_local_mem_id();
+
   std::vector<Inst *> registers;
 
   // The memory instruction corresponding to each symbol.
@@ -1054,7 +1068,8 @@ struct sh_state {
   Basic_block *return_bb;
   Basic_block *abort_bb;
   std::vector<MemoryObject> memory_objects;
-  int next_local_id;
+  uint64_t id_local;
+  uint64_t max_id_local;
   int64_t symbolic_id;
 };
 Function *parse_sh(std::string const& file_name, sh_state *state);

@@ -540,11 +540,8 @@ void Parser::build_mem(const std::string& sym_name)
     throw Parse_error("unknown symbol " + sym_name, line_number);
   std::vector<Inst *>& data = sym_name2data.at(sym_name);
 
-  if (rstate->next_local_id == 0)
-    throw Not_implemented("too many local variables");
-
   Basic_block *entry_bb = rstate->entry_bb;
-  Inst *id = entry_bb->value_inst(rstate->next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate->next_local_mem_id();
   Inst *mem_size = entry_bb->value_inst(data.size(), module->ptr_offset_bits);
   Inst *flags = entry_bb->value_inst(MEM_CONST, 32);
   Inst *mem = entry_bb->build_inst(Op::MEMORY, id, mem_size, flags);
@@ -4835,6 +4832,13 @@ Function *Parser::parse(std::string const& file_name)
 }
 
 } // end anonymous namespace
+
+Inst *riscv_state::next_local_mem_id()
+{
+  if (id_local > max_id_local)
+    throw Not_implemented("too many local variables");
+  return entry_bb->value_inst(id_local++, module->ptr_id_bits);
+}
 
 Function *parse_riscv(std::string const& file_name, riscv_state *state)
 {

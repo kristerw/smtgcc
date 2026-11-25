@@ -70,8 +70,7 @@ void build_return(m68k_state *rstate, Function *src_func, function *fun)
   if (ret_bitsize > 64)
     {
       uint64_t size = (ret_bitsize + 7) / 8;
-      Inst *id =
-	bb->value_inst(rstate->next_local_id++, module->ptr_id_bits);
+      Inst *id = rstate->next_local_mem_id();
       Inst *mem_size = bb->value_inst(size, module->ptr_offset_bits);
       Inst *flags = bb->value_inst(0, 32);
 
@@ -151,9 +150,10 @@ m68k_state setup_m68k_function(CommonState *state, Function *src_func, function 
     }
 
   // Set up the stack.
-  rstate.next_local_id = ((int64_t)-1) << (module->ptr_id_bits - 1);
+  rstate.id_local = state->id_local;
+  rstate.max_id_local = state->max_id_local;
   assert(stack_size < (((uint64_t)1) << module->ptr_offset_bits));
-  Inst *id = bb->value_inst(rstate.next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(stack_size, module->ptr_offset_bits);
   Inst *flags = bb->value_inst(0, 32);
   Inst *stack_mem = bb->build_inst(Op::MEMORY, id, mem_size, flags);

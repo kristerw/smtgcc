@@ -351,8 +351,7 @@ void build_return(riscv_state *rstate, Function *src_func, function *fun, uint32
   else
     {
       uint64_t size = (ret_bitsize + 7) / 8;
-      Inst *id =
-	tgt->value_inst(rstate->next_local_id++, tgt->module->ptr_id_bits);
+      Inst *id = rstate->next_local_mem_id();
       Inst *mem_size = tgt->value_inst(size, tgt->module->ptr_offset_bits);
       Inst *flags = tgt->value_inst(0, 32);
 
@@ -395,7 +394,7 @@ Inst *param_in_mem(Basic_block *bb, riscv_state& rstate, Inst *value)
   if ((value->bitsize & 7) != 0)
     value = bb->build_inst(Op::ZEXT, value, (value->bitsize + 7) & ~7);
   Module *module = rstate.module;
-  Inst *id = bb->value_inst(rstate.next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(value->bitsize / 8, module->ptr_offset_bits);
   Inst *mem_flags = bb->value_inst(0, 32);
   Inst *mem = bb->build_inst(Op::MEMORY, id, mem_size, mem_flags);
@@ -481,9 +480,10 @@ riscv_state setup_riscv_function(CommonState *state, Function *src_func, functio
     }
 
   // Set up the stack.
-  rstate.next_local_id = -128;
+  rstate.id_local = state->id_local;
+  rstate.max_id_local = state->max_id_local;
   assert(stack_size < (((uint64_t)1) << module->ptr_offset_bits));
-  Inst *id = bb->value_inst(rstate.next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(stack_size, module->ptr_offset_bits);
   Inst *flags = bb->value_inst(0, 32);
   Inst *stack = bb->build_inst(Op::MEMORY, id, mem_size, flags);

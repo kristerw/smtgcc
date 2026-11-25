@@ -9,10 +9,9 @@ namespace {
 
 bool is_local_memory(Inst *inst)
 {
-  if (inst->op != Op::MEMORY)
-    return false;
+  assert(inst->op == Op::MEMORY);
   uint64_t id = inst->args[0]->value();
-  return (id >> (inst->bb->func->module->ptr_id_bits - 1)) != 0;
+  return id & (1ul << (inst->bb->func->module->ptr_id_bits - 1));
 }
 
 // Return a vector containing all the function's memory instructions.

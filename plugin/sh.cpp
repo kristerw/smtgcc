@@ -268,8 +268,7 @@ void build_return(sh_state *rstate, Function *src_func, function *fun)
       // Return value is passed in memory, where the address is specified
       // by R2.
       assert((ret_bitsize & 7) == 0);
-      Inst *id =
-	bb->value_inst(rstate->next_local_id++, rstate->module->ptr_id_bits);
+      Inst *id = rstate->next_local_mem_id();
       Inst *mem_size =
 	bb->value_inst(ret_bitsize / 8, rstate->module->ptr_offset_bits);
       Inst *flags = bb->value_inst(0, 32);
@@ -362,9 +361,10 @@ sh_state setup_sh_function(CommonState *state, Function *src_func, function *fun
     }
 
   // Set up the stack.
-  rstate.next_local_id = ((int64_t)-1) << (module->ptr_id_bits - 1);
+  rstate.id_local = state->id_local;
+  rstate.max_id_local = state->max_id_local;
   assert(stack_size < (((uint64_t)1) << module->ptr_offset_bits));
-  Inst *id = bb->value_inst(rstate.next_local_id++, module->ptr_id_bits);
+  Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(stack_size, module->ptr_offset_bits);
   Inst *flags = bb->value_inst(0, 32);
   Inst *stack = bb->build_inst(Op::MEMORY, id, mem_size, flags);

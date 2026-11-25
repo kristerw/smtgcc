@@ -101,6 +101,8 @@ struct Converter {
 
   void handle_ipcp_ts(tree parm);
   Inst *extract_id(Basic_block *bb, Inst *inst);
+  bool is_local_id(uint64_t id);
+  Inst *gen_is_local_id(Inst *id);
   uint64_t bytesize_for_type(tree type);
   std::pair<Inst *, Inst *> to_mem_repr(Inst *inst, Inst *indef, tree type);
   Inst *to_mem_repr(Inst *inst, tree type);
@@ -440,6 +442,18 @@ Inst *Converter::extract_id(Basic_block *bb, Inst *inst)
     }
 }
 
+bool Converter::is_local_id(uint64_t id)
+{
+  assert(id < (1ul << module->ptr_id_bits));
+  return id & (1ul << (module->ptr_id_bits - 1));
+}
+
+Inst *Converter::gen_is_local_id(Inst *id)
+{
+  assert(id->bitsize == module->ptr_id_bits);
+  return bb->build_extract_bit(id, module->ptr_id_bits - 1);
+}
+
 // The size of the GCC type when stored in memory etc.
 uint64_t Converter::bytesize_for_type(tree type)
 {
@@ -651,10 +665,10 @@ void Converter::constrain_src_value(Inst *inst, tree type, Inst *mem_flags)
 	  not_written = extract_id(bb, mem_flags);
 	  not_written = bb->build_inst(Op::EQ, not_written, zero);
 	}
-      Inst *cond = bb->build_inst(Op::SLT, id, zero);
+      Inst *is_local = gen_is_local_id(id);
       if (not_written)
-	cond = bb->build_inst(Op::AND, cond, not_written);
-      build_ub_assume(bb, cond);
+	is_local = bb->build_inst(Op::AND, is_local, not_written);
+      build_ub_assume(bb, is_local);
 
       for (auto restrict_id : state->restrict_ids)
 	{
@@ -751,6 +765,8 @@ void Converter::constrain_src_value(Inst *inst, tree type, Inst *mem_flags)
 
 Inst *Converter::build_memory_inst(uint64_t id, uint64_t size, uint32_t flags, bool uninit)
 {
+  assert(id < (1ul << module->ptr_id_bits));
+  assert(size < (1ul << module->ptr_offset_bits));
   Inst *arg1 = first_bb->value_inst(id, module->ptr_id_bits);
   Inst *arg2 = first_bb->value_inst(size, module->ptr_offset_bits);
   Inst *arg3 = first_bb->value_inst(flags, 32);
@@ -1416,12 +1432,7 @@ std::tuple<Inst *, Inst *, Inst *> Converter::tree2inst_indef_prov(tree expr)
 	Inst *inst = bb->value_inst(value, precision);
 	Inst *prov = nullptr;
 	if (POINTER_TYPE_P(TREE_TYPE(expr)))
-	  {
-	    uint32_t ptr_id_bits = module->ptr_id_bits;
-	    uint32_t ptr_id_low = module->ptr_id_low;
-	    uint64_t id = (value >> ptr_id_low) & ((1 << ptr_id_bits) - 1);
-	    prov = bb->value_inst(id, ptr_id_bits);
-	  }
+	  prov = extract_id(bb, inst);
 	return {inst, nullptr, prov};
       }
     case REAL_CST:
@@ -1567,9 +1578,9 @@ std::tuple<Inst *, Inst *, Inst *> Converter::tree2inst_indef_prov(tree expr)
 	uint64_t hi = bitsize + bit_offset - 1;
 	if (bit_offset >= value->bitsize || hi >= value->bitsize)
 	  {
-	    if (POINTER_TYPE_P(TREE_TYPE(expr)) && !prov)
-	      prov = bb->value_inst(0, func->module->ptr_id_bits);
 	    value = bb->value_inst(0, bitsize);
+	    if (POINTER_TYPE_P(TREE_TYPE(expr)) && !prov)
+	      prov = extract_id(bb, value);
 	    return {value, nullptr, prov};
 	  }
 	Inst *high = bb->value_inst(hi, 32);
@@ -1963,17 +1974,10 @@ void Converter::process_decl(tree decl)
   else
     {
       if (is_decl_in_local_mem(decl))
-	{
-	  if (state->id_local <= state->ptr_id_min)
-	    throw Not_implemented("process_decl: too many local variables");
-	  id = --state->id_local;
-	}
+	id = state->next_local_mem_id();
       else
 	{
-	  if (state->id_global >= state->ptr_id_max)
-	    throw Not_implemented("process_decl: too many global variables");
-	  id = ++state->id_global;
-
+	  id = state->next_global_mem_id();
 	  if (TREE_STATIC(decl) && !TREE_ADDRESSABLE(decl))
 	    {
 	      Inst *id_inst = bb->value_inst(id, module->ptr_id_bits);
@@ -1996,7 +2000,7 @@ void Converter::process_decl(tree decl)
   decl2instruction.insert({decl, memory_inst});
   if (TREE_READONLY(decl))
     init_var(decl, memory_inst);
-  if ((int64_t)id < 0)
+  if (is_local_id(id))
     fun2local_ids[fun].push_back(id);
 
   if (!auto_var_p(decl) && DECL_ASSEMBLER_NAME(decl))
@@ -2453,12 +2457,7 @@ void Converter::process_store(tree addr_expr, tree value_expr)
   // TODO: Find a better way of handling this.
   if (state->arch != Arch::gimple
       && role == Function_role::src && POINTER_TYPE_P(value_type))
-    {
-      Inst *value_mem_id = extract_id(bb, value);
-      Inst *zero = bb->value_inst(0, module->ptr_id_bits);
-      Inst *is_ub = bb->build_inst(Op::SLT, value_mem_id, zero);
-      bb->build_inst(Op::UB, is_ub);
-    }
+    bb->build_inst(Op::UB, gen_is_local_id(extract_id(bb, value)));
 
   uint64_t size;
   if (is_bitfield)
@@ -2629,12 +2628,7 @@ std::tuple<Inst *, Inst *, Inst *> Converter::type_convert(Inst *inst, Inst *ind
       && role == Function_role::src
       && POINTER_TYPE_P(src_type)
       && !POINTER_TYPE_P(dest_type))
-    {
-      Inst *value_mem_id = extract_id(bb, inst);
-      Inst *zero = bb->value_inst(0, module->ptr_id_bits);
-      Inst *is_ub = bb->build_inst(Op::SLT, value_mem_id, zero);
-      bb->build_inst(Op::UB, is_ub);
-    }
+    bb->build_inst(Op::UB, gen_is_local_id(extract_id(bb, inst)));
 
   if (INTEGRAL_TYPE_P(src_type)
       || POINTER_TYPE_P(src_type)
@@ -9358,16 +9352,18 @@ std::pair<Inst *, Inst *> Converter::generate_return_value(bool gen_ub_check)
   // GCC treats it as UB to return the address of a local variable.
   if (gen_ub_check && POINTER_TYPE_P(retval_type))
     {
-      Inst *mem_id = extract_id(return_bb, retval);
-      Inst *zero = return_bb->value_inst(0, module->ptr_id_bits);
-      Inst *cond = return_bb->build_inst(Op::SLT, mem_id, zero);
+      Basic_block *orig_bb = bb;
+      bb = return_bb;
+      Inst *cond = gen_is_local_id(extract_id(return_bb, retval));
       if (retval_indef)
 	{
+	  // TODO: Should only check the sign bit?
 	  Inst *zero2 = return_bb->value_inst(0, retval_indef->bitsize);
 	  Inst *cond2 = return_bb->build_inst(Op::EQ, retval_indef, zero2);
 	  cond = return_bb->build_inst(Op::AND, cond, cond2);
 	}
       return_bb->build_inst(Op::UB, cond);
+      bb = orig_bb;
     }
 
   if (POINTER_TYPE_P(retval_type)
@@ -9629,7 +9625,7 @@ void Converter::process_variables()
 {
   // Add anonymous memory.
   // TODO: Should only be done if we have unconstrained pointers?
-  build_memory_inst(2, ANON_MEM_SIZE, MEM_KEEP);
+  build_memory_inst(1, ANON_MEM_SIZE, MEM_KEEP);
 
   // Add global variables.
   //
@@ -9682,10 +9678,7 @@ void Converter::process_func_args()
 		id = state->decl2id.at(decl);
 	      else
 		{
-		  if (state->id_local <= state->ptr_id_min)
-		    throw Not_implemented("process_func_args: "
-					  "too many local variables");
-		  id = --state->id_local;
+		  id = state->next_local_mem_id();
 		  state->decl2id.insert({decl, id});
 		}
 	      Inst *mem = build_memory_inst(id, size, 0, false);
@@ -9707,19 +9700,16 @@ void Converter::process_func_args()
 		    {
 		      // Create a new memory object that is only used for this
 		      // restrict pointer.
-		      if (state->id_global >= state->ptr_id_max)
-			throw Not_implemented("process_func_args: "
-					      "too many global variables");
-		      uint64_t restrict_id = ++state->id_global;
-		      build_memory_inst(restrict_id, ANON_MEM_SIZE, MEM_KEEP);
+		      uint64_t restrict_id = state->next_global_mem_id();
+		      Inst *mem =
+			build_memory_inst(restrict_id, ANON_MEM_SIZE, MEM_KEEP);
 
 		      // We force the Op::PARAM to use this memory by making all
 		      // other memory ID UB instead of just setting it to the
 		      // memory directly -- this is needed to ensure we test
 		      // with different alignment/sizes.
 		      Inst *id1 = extract_id(bb, param_inst);
-		      Inst *id2 =
-			bb->value_inst(restrict_id, module->ptr_id_bits);
+		      Inst *id2 = extract_id(bb, mem);
 		      build_ub_assume(bb, bb->build_inst(Op::NE, id1, id2));
 		      state->restrict_ids.push_back(id2);
 		    }
@@ -9775,12 +9765,6 @@ void Converter::process_func_args()
   for (auto [param_inst, decl] : pointers)
     {
       constrain_src_value(param_inst, TREE_TYPE(decl));
-
-      // TODO: This should move into constrain_src_value.
-      Inst *id = extract_id(bb, param_inst);
-      Inst *one = bb->value_inst(1, module->ptr_id_bits);
-      build_ub_assume(bb, bb->build_inst(Op::EQ, id, one));
-
       if (role == Function_role::ver)
 	assume_alignment(TREE_TYPE(TREE_TYPE(decl)), param_inst);
     }
@@ -10041,8 +10025,7 @@ void Converter::process_function_body()
 Inst *Converter::is_invalid_arg_pointer(Inst *ptr)
 {
   Inst *id = extract_id(bb, ptr);
-  Inst *zero_id = bb->value_inst(0, id->bitsize);
-  Inst *is_local = bb->build_inst(Op::SLT, id, zero_id);
+  Inst *is_local = gen_is_local_id(id);
   Inst *size = bb->build_inst(Op::GET_MEM_SIZE, id);
   Inst *zero_size = bb->value_inst(0, size->bitsize);
   Inst *is_invalid_prov = bb-> build_inst(Op::EQ, size, zero_size);
@@ -10150,10 +10133,7 @@ void Converter::emit_called_function(tree decl, tree lhs, std::vector<tree>& arg
 	    id = state->decl2id.at(decl);
 	  else
 	    {
-	      if (state->id_local <= state->ptr_id_min)
-		throw Not_implemented("emit_called_function: "
-				      "too many local variables");
-	      id = --state->id_local;
+	      id = state->next_local_mem_id();
 	      state->decl2id.insert({decl, id});
 	    }
 	  Inst *mem = build_memory_inst(id, size, 0, false);
@@ -10326,6 +10306,42 @@ Function *Converter::process_function()
   return f;
 }
 
+std::tuple<uint32_t, uint32_t, uint32_t> ptr_part_bitsizes(Arch arch)
+{
+  uint32_t ptr_bits;
+  uint32_t ptr_id_bits;
+  uint32_t ptr_offset_bits;
+  if (POINTER_SIZE == 16)
+    {
+      ptr_bits = 16;
+      ptr_id_bits = 8;
+      ptr_offset_bits = 8;
+    }
+  else if (POINTER_SIZE == 32)
+    {
+      ptr_bits = 32;
+      ptr_id_bits = 8;
+      ptr_offset_bits = 24;
+    }
+  else
+    {
+      assert(POINTER_SIZE == 64);
+      if (arch == Arch::riscv)
+	{
+	  ptr_bits = 64;
+	  ptr_id_bits = 40;
+	  ptr_offset_bits = 24;
+	}
+      else
+	{
+	  ptr_bits = 64;
+	  ptr_id_bits = 16;
+	  ptr_offset_bits = 48;
+	}
+    }
+  return {ptr_bits, ptr_id_bits, ptr_offset_bits};
+}
+
 } // end anonymous namespace
 
 Function *process_function(Module *module, CommonState *state, function *fun, Function_role role)
@@ -10365,65 +10381,45 @@ void unroll_and_optimize(Module *module)
 CommonState::CommonState(Arch arch)
   : arch{arch}
 {
+  auto [ptr_bits, ptr_id_bits, ptr_offset_bits] = ptr_part_bitsizes(arch);
+
+  // ID 0 - reserved for NULL
+  //    1 - reserved for anonymous memory
+  id_global = 2;
+  id_local = 1ul << (ptr_id_bits - 1);
+
+  uint64_t max_nof_id;
   assert(POINTER_SIZE == 16 || POINTER_SIZE == 32 || POINTER_SIZE == 64);
-  if (POINTER_SIZE == 16)
+  if (POINTER_SIZE == 64 && arch == Arch::riscv)
     {
-      ptr_id_max = std::numeric_limits<int8_t>::max();
-      ptr_id_min = std::numeric_limits<int8_t>::min();
-    }
-  else if (POINTER_SIZE == 32)
-    {
-      ptr_id_max = std::numeric_limits<int8_t>::max();
-      ptr_id_min = std::numeric_limits<int8_t>::min();
+      // 64-bit RISC-V uses 32-bit pointers that are sign extended.
+      assert(ptr_offset_bits < 30);
+      max_nof_id = (1ul << (31 - ptr_offset_bits)) - 1;
+      id_local = ((1ul << ptr_id_bits) - 1) - max_nof_id;
     }
   else
-    {
-      if (arch == Arch::riscv)
-	{
-	  ptr_id_max = std::numeric_limits<int8_t>::max();
-	  ptr_id_min = std::numeric_limits<int8_t>::min();
-	}
-      else
-	{
-	  ptr_id_max = std::numeric_limits<int16_t>::max();
-	  ptr_id_min = std::numeric_limits<int16_t>::min();
-	}
-    }
+    max_nof_id = (1ul << (ptr_id_bits - 1)) - 1;
+  max_id_global = max_nof_id;
+  max_id_local = id_local + max_nof_id;
+}
+
+uint64_t CommonState::next_local_mem_id()
+{
+  if (id_local > max_id_local)
+    throw Not_implemented("too many local variables");
+  return id_local++;
+}
+
+uint64_t CommonState::next_global_mem_id()
+{
+  if (id_global > max_id_global)
+    throw Not_implemented("too many global variables");
+  return id_global++;
 }
 
 Module *create_module(Arch arch)
 {
-  uint32_t ptr_bits;
-  uint32_t ptr_id_bits;
-  uint32_t ptr_offset_bits;
-  if (POINTER_SIZE == 16)
-    {
-      ptr_bits = 16;
-      ptr_id_bits = 8;
-      ptr_offset_bits = 8;
-    }
-  else if (POINTER_SIZE == 32)
-    {
-      ptr_bits = 32;
-      ptr_id_bits = 8;
-      ptr_offset_bits = 24;
-    }
-  else
-    {
-      assert(POINTER_SIZE == 64);
-      if (arch == Arch::riscv)
-	{
-	  ptr_bits = 64;
-	  ptr_id_bits = 40;
-	  ptr_offset_bits = 24;
-	}
-      else
-	{
-	  ptr_bits = 64;
-	  ptr_id_bits = 16;
-	  ptr_offset_bits = 48;
-	}
-    }
+  auto [ptr_bits, ptr_id_bits, ptr_offset_bits] = ptr_part_bitsizes(arch);
   return create_module(ptr_bits, ptr_id_bits, ptr_offset_bits);
 }
 

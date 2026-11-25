@@ -266,6 +266,7 @@ class Converter : Simplify_config {
   void build_mem_state(Basic_block *bb, std::map<Basic_block*, Inst *>& map);
   void generate_bb2cond(Basic_block *bb);
   std::pair<Inst *, Inst *> simplify_array_access(Inst *array, Inst *addr, std::map<Inst *, std::pair<Inst *, Inst *>>& cache);
+  bool is_local_id(uint64_t id);
   Inst *strip_local_mem(Inst *array, std::map<Inst *, Inst *>& cache);
   bool may_alias(Inst *p1, Inst *p2);
   void convert(Basic_block *bb, Inst *inst, Function_role role);
@@ -2148,6 +2149,12 @@ std::pair<Inst *, Inst *> Converter::simplify_array_access(Inst *array, Inst *ad
   return {value, array};
 }
 
+bool Converter::is_local_id(uint64_t id)
+{
+  assert(id < (1ul << module->ptr_id_bits));
+  return id & (1ul << (module->ptr_id_bits - 1));
+}
+
 Inst *Converter::strip_local_mem(Inst *array, std::map<Inst *, Inst *>& cache)
 {
   auto I = cache.find(array);
@@ -2177,8 +2184,7 @@ Inst *Converter::strip_local_mem(Inst *array, std::map<Inst *, Inst *>& cache)
 	  if (store_addr->op == Op::VALUE)
 	    {
 	      uint64_t id = store_addr->value() >> module->ptr_id_low;
-	      bool is_local = (id >> (module->ptr_id_bits - 1)) != 0;
-	      if (is_local)
+	      if (is_local_id(id))
 		{
 		  array = store_array;
 		  continue;
@@ -2193,8 +2199,7 @@ Inst *Converter::strip_local_mem(Inst *array, std::map<Inst *, Inst *>& cache)
 	  if (set_size_id->op == Op::VALUE)
 	    {
 	      uint64_t id = set_size_id->value();
-	      bool is_local = (id >> (module->ptr_id_bits - 1)) != 0;
-	      if (is_local)
+	      if (is_local_id(id))
 		{
 		  array = set_size_array;
 		  continue;
