@@ -157,10 +157,10 @@ void Converter::build_memory_state_smt(const Inst *inst)
       {
 	cvc5::Sort address_sort =
 	  solver.mkBitVectorSort(func->module->ptr_bits);
-	cvc5::Sort bit_sort = solver.mkBitVectorSort(1);
+	cvc5::Sort bit_sort = solver.getBooleanSort();
 	cvc5::Sort array_sort = solver.mkArraySort(address_sort, bit_sort);
 	cvc5::Term memory_flag =
-	  solver.mkConstArray(array_sort, solver.mkBitVector(1, 0));
+	  solver.mkConstArray(array_sort, solver.mkFalse());
 	inst2array.emplace(inst, memory_flag);
       }
       break;
@@ -237,6 +237,12 @@ void Converter::build_bv_binary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_GET_FLAG:
+      {
+	cvc5::Term arg1 = inst_as_array(inst->args[0]);
+	cvc5::Term arg2 = inst_as_bv(inst->args[1]);
+	inst2bool.emplace(inst, solver.mkTerm(cvc5::Kind::SELECT, {arg1, arg2}));
+      }
+      return;
     case Op::ARRAY_GET_SIZE:
     case Op::ARRAY_GET_INDEF:
     case Op::ARRAY_LOAD:
@@ -341,6 +347,15 @@ void Converter::build_ternary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_SET_FLAG:
+      {
+	cvc5::Term arg1 = inst_as_array(inst->args[0]);
+	cvc5::Term arg2 = inst_as_bv(inst->args[1]);
+	cvc5::Term arg3 = inst_as_bool(inst->args[2]);
+	cvc5::Term array =
+	  solver.mkTerm(cvc5::Kind::STORE, {arg1, arg2, arg3});
+	inst2array.emplace(inst, array);
+      }
+      break;
     case Op::ARRAY_SET_SIZE:
     case Op::ARRAY_SET_INDEF:
     case Op::ARRAY_STORE:

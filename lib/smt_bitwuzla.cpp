@@ -298,10 +298,9 @@ void Converter::build_memory_state_smt(const Inst *inst)
     case Op::MEM_FLAG_ARRAY:
       {
 	Sort address_sort = tm.mk_bv_sort(func->module->ptr_bits);
-	Sort bit_sort = tm.mk_bv_sort(1);
+	Sort bit_sort = tm.mk_bool_sort();
 	Sort array_sort = tm.mk_array_sort(address_sort, bit_sort);
-	Term memory_flag =
-	  tm.mk_const_array(array_sort, tm.mk_bv_zero(bit_sort));
+	Term memory_flag = tm.mk_const_array(array_sort, tm.mk_false());
 	inst2array.emplace(inst, memory_flag);
       }
       break;
@@ -433,6 +432,12 @@ void Converter::build_bv_binary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_GET_FLAG:
+      {
+	Term arg1 = inst_as_array(inst->args[0]);
+	Term arg2 = inst_as_bv(inst->args[1]);
+	inst2bool.emplace(inst, tm.mk_term(Kind::ARRAY_SELECT, {arg1, arg2}));
+      }
+      return;
     case Op::ARRAY_GET_SIZE:
     case Op::ARRAY_GET_INDEF:
     case Op::ARRAY_LOAD:
@@ -566,6 +571,14 @@ void Converter::build_ternary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_SET_FLAG:
+      {
+	Term arg1 = inst_as_array(inst->args[0]);
+	Term arg2 = inst_as_bv(inst->args[1]);
+	Term arg3 = inst_as_bool(inst->args[2]);
+	Term array = tm.mk_term(Kind::ARRAY_STORE, {arg1, arg2, arg3});
+	inst2array.emplace(inst, array);
+      }
+      break;
     case Op::ARRAY_SET_SIZE:
     case Op::ARRAY_SET_INDEF:
     case Op::ARRAY_STORE:

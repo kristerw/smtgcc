@@ -279,7 +279,7 @@ void Converter::build_memory_state_smt(const Inst *inst)
       {
 	z3::sort address_sort = ctx.bv_sort(func->module->ptr_bits);
 	z3::expr memory_flag =
-	  z3::expr(ctx, Z3_mk_const_array(ctx, address_sort, ctx.bv_val(0, 1)));
+	  z3::expr(ctx, Z3_mk_const_array(ctx, address_sort, ctx.bool_val(false)));
 	inst2array.emplace(inst, memory_flag);
       }
       break;
@@ -403,6 +403,12 @@ void Converter::build_bv_binary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_GET_FLAG:
+      {
+	z3::expr arg1 = inst_as_array(inst->args[0]);
+	z3::expr arg2 = inst_as_bv(inst->args[1]);
+	inst2bool.emplace(inst, z3::select(arg1, arg2));
+      }
+      return;
     case Op::ARRAY_GET_SIZE:
     case Op::ARRAY_GET_INDEF:
     case Op::ARRAY_LOAD:
@@ -555,6 +561,13 @@ void Converter::build_ternary_smt(const Inst *inst)
   switch (inst->op)
     {
     case Op::ARRAY_SET_FLAG:
+      {
+	z3::expr arg1 = inst_as_array(inst->args[0]);
+	z3::expr arg2 = inst_as_bv(inst->args[1]);
+	z3::expr arg3 = inst_as_bool(inst->args[2]);
+	inst2array.emplace(inst, z3::store(arg1, arg2, arg3));
+      }
+      break;
     case Op::ARRAY_SET_SIZE:
     case Op::ARRAY_SET_INDEF:
     case Op::ARRAY_STORE:
