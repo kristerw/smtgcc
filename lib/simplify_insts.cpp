@@ -736,6 +736,17 @@ Inst *Simplify::simplify_eq()
       && !is_nbit_signed_value(arg2, arg1->args[0]->bitsize))
     return value_inst(0, 1);
 
+  // For Boolean x: eq (concat x, y), 0 -> (and (not x), (eq y, 0))
+  if (arg1->op == Op::CONCAT
+      && arg1->args[0]->bitsize == 1
+      && is_value_zero(arg2))
+    {
+      Inst *not_x = build_inst(Op::NOT, arg1->args[0]);
+      Inst *zero = value_inst(0, arg1->args[1]->bitsize);
+      Inst *eq = build_inst(Op::EQ, arg1->args[1], zero);
+      return build_inst(Op::AND, not_x, eq);
+    }
+
   // (not x) == (not y) -> x == y
   if (arg1->op == Op::NOT && arg2->op == Op::NOT)
     return build_inst(Op::EQ, arg1->args[0], arg2->args[0]);
