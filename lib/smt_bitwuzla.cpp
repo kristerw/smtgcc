@@ -364,7 +364,7 @@ void Converter::build_bv_unary_smt(const Inst *inst)
     case Op::IS_NONCANONICAL_NAN:
       {
 	Term bv = inst_as_bv(inst->args[0]);
-	if (fp_canonical.contains(inst))
+	if (fp_canonical.contains(inst->args[0]))
 	  {
 	    inst2bool.emplace(inst, tm.mk_false());
 	    return;

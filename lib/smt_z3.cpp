@@ -340,7 +340,7 @@ void Converter::build_bv_unary_smt(const Inst *inst)
       break;
     case Op::IS_NONCANONICAL_NAN:
       {
-	if (fp_canonical.contains(inst))
+	if (fp_canonical.contains(inst->args[0]))
 	  {
 	    inst2bool.emplace(inst, ctx.bool_val(false));
 	    return;
