@@ -1439,6 +1439,11 @@ std::pair<SStats, Solver_result> check_refine_bitwuzla(Function *)
   throw Not_implemented("bitwuzla is not available");
 }
 
+std::pair<SStats, Solver_result> verify_bitwuzla(Function *)
+{
+  throw Not_implemented("bitwuzla is not available");
+}
+
 } // end namespace smtgcc
 
 #endif
