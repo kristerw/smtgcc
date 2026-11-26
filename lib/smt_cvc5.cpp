@@ -811,17 +811,13 @@ std::pair<SStats, Solver_result> check_refine_cvc5(Function *func)
 
       if (conv.src.abort)
 	{
-	  cvc5::Term aborted_term = conv.inst_as_bool(conv.src.abort);
-	  cvc5::Term not_aborted =
-	    solver.mkTerm(cvc5::Kind::NOT, {conv.inst_as_bool(conv.src.abort)});
-	  assumptions.push_back(not_aborted);
+	  cvc5::Term aborted = conv.inst_as_bool(conv.src.abort);
+	  assumptions.push_back(solver.mkTerm(cvc5::Kind::NOT, {aborted}));
 	}
       if (conv.src.exit)
 	{
-	  cvc5::Term exited_term = conv.inst_as_bool(conv.src.exit);
-	  cvc5::Term not_exited =
-	    solver.mkTerm(cvc5::Kind::NOT, {conv.inst_as_bool(conv.src.exit)});
-	  assumptions.push_back(not_exited);
+	  cvc5::Term exited = conv.inst_as_bool(conv.src.exit);
+	  assumptions.push_back(solver.mkTerm(cvc5::Kind::NOT, {exited}));
 	}
       cvc5::Term res1 =
 	solver.mkTerm(cvc5::Kind::DISTINCT, {src_term, tgt_term});

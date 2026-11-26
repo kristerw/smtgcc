@@ -1182,17 +1182,13 @@ std::pair<SStats, Solver_result> check_refine_bitwuzla(Function *func)
 
       if (conv.src.abort)
 	{
-	  Term aborted_term = conv.inst_as_bool(conv.src.abort);
-	  Term not_aborted =
-	    tm.mk_term(Kind::NOT, {conv.inst_as_bool(conv.src.abort)});
-	  solver.assert_formula(not_aborted);
+	  Term aborted = conv.inst_as_bool(conv.src.abort);
+	  solver.assert_formula(tm.mk_term(Kind::NOT, {aborted}));
 	}
       if (conv.src.exit)
 	{
-	  Term exited_term = conv.inst_as_bool(conv.src.exit);
-	  Term not_exited =
-	    tm.mk_term(Kind::NOT, {conv.inst_as_bool(conv.src.exit)});
-	  solver.assert_formula(not_exited);
+	  Term exited = conv.inst_as_bool(conv.src.exit);
+	  solver.assert_formula(tm.mk_term(Kind::NOT, {exited}));
 	}
       Term res1 = tm.mk_term(Kind::DISTINCT, {src_term, tgt_term});
       Term res2 = tm.mk_term(Kind::OR, {res1, is_more_indef});
