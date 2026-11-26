@@ -643,23 +643,19 @@ void Converter::build_conversion_smt(const Inst *inst)
     {
     case Op::SEXT:
       {
-	Term arg = inst_as_bv(inst->args[0]);
 	assert(inst->args[0]->bitsize < inst->bitsize);
-	unsigned bits =  inst->bitsize - inst->args[0]->bitsize;
-	if (inst->args[0]->bitsize == 1 && inst->bitsize <= 128)
+	if (inst->args[0]->bitsize == 1)
 	  {
-	    Sort b1_sort = tm.mk_bv_sort(1);
 	    Term arg = inst_as_bool(inst->args[0]);
-	    Term zero = tm.mk_bv_value_uint64(b1_sort, 0);
-	    zero = tm.mk_term(Kind::BV_ZERO_EXTEND, {zero}, {bits});
-	    zero = solver.simplify(zero);
-	    Term m1 = tm.mk_bv_value_uint64(b1_sort, 1);
-	    m1 = tm.mk_term(Kind::BV_SIGN_EXTEND, {m1}, {bits});
-	    m1 = solver.simplify(m1);
+	    Sort bv_sort = tm.mk_bv_sort(inst->bitsize);
+	    Term zero = tm.mk_bv_zero(bv_sort);
+	    Term m1 = tm.mk_bv_ones(bv_sort);
 	    inst2bv.emplace(inst, ite(arg, m1, zero));
 	  }
 	else
 	  {
+	    Term arg = inst_as_bv(inst->args[0]);
+	    unsigned bits =  inst->bitsize - inst->args[0]->bitsize;
 	    Term res = tm.mk_term(Kind::BV_SIGN_EXTEND, {arg}, {bits});
 	    inst2bv.emplace(inst, res);
 	  }
@@ -667,23 +663,19 @@ void Converter::build_conversion_smt(const Inst *inst)
       break;
     case Op::ZEXT:
       {
-	Term arg = inst_as_bv(inst->args[0]);
 	assert(inst->args[0]->bitsize < inst->bitsize);
-	unsigned bits =  inst->bitsize - inst->args[0]->bitsize;
-	if (inst->args[0]->bitsize == 1 && inst->bitsize <= 128)
+	if (inst->args[0]->bitsize == 1)
 	  {
-	    Sort b1_sort = tm.mk_bv_sort(1);
 	    Term arg = inst_as_bool(inst->args[0]);
-	    Term zero = tm.mk_bv_value_uint64(b1_sort, 0);
-	    zero = tm.mk_term(Kind::BV_ZERO_EXTEND, {zero}, {bits});
-	    zero = solver.simplify(zero);
-	    Term one = tm.mk_bv_value_uint64(b1_sort, 1);
-	    one = tm.mk_term(Kind::BV_ZERO_EXTEND, {one}, {bits});
-	    one = solver.simplify(one);
+	    Sort bv_sort = tm.mk_bv_sort(inst->bitsize);
+	    Term zero = tm.mk_bv_zero(bv_sort);
+	    Term one = tm.mk_bv_one(bv_sort);
 	    inst2bv.emplace(inst, ite(arg, one, zero));
 	  }
 	else
 	  {
+	    Term arg = inst_as_bv(inst->args[0]);
+	    unsigned bits =  inst->bitsize - inst->args[0]->bitsize;
 	    Term res = tm.mk_term(Kind::BV_ZERO_EXTEND, {arg}, {bits});
 	    inst2bv.emplace(inst, res);
 	  }
