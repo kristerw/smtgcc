@@ -145,6 +145,8 @@ struct Converter {
   void process_store(tree addr_expr, Inst *value, Inst *value_indef);
   std::tuple<Inst *, Inst *, Inst *> load_value(Inst *ptr, uint64_t size);
   void store_value(Inst *ptr, Inst *value, Inst *indef = nullptr, Inst *flag = nullptr);
+  void ub_if_f2u_out_of_range(Inst *inst, unsigned dest_bitsize);
+  void ub_if_f2s_out_of_range(Inst *inst, unsigned dest_bitsize);
   std::tuple<Inst *, Inst *, Inst *> type_convert(Inst *inst, Inst *indef, Inst *prov, tree src_type, tree dest_type);
   Inst *type_convert(Inst *inst, tree src_type, tree dest_type);
   std::pair<Inst *, Inst *> process_unary_bool(enum tree_code code, Inst *arg1, Inst *arg1_indef, tree lhs_type, tree arg1_type);
@@ -2604,6 +2606,101 @@ void Converter::process_store(tree addr_expr, Inst *value, Inst *value_indef)
   bb->build_inst(Op::MEMSET_MEM_FLAG, addr.ptr, memory_flag, size);
 }
 
+void Converter::ub_if_f2u_out_of_range(Inst *inst, unsigned dest_bitsize)
+{
+  unsigned __int128 lower_bound, upper_bound;
+  auto [exp_bs, sig_bs] = fp_exp_sig_size(inst->bitsize);
+  uint64_t frac_bs = sig_bs - 1;
+  uint64_t bias = (1 << (exp_bs - 1)) - 1;
+
+  // Lower bound: -1.0
+  lower_bound = 1;
+  lower_bound = (lower_bound << exp_bs) | bias;
+  lower_bound = (lower_bound << frac_bs);
+
+  if (dest_bitsize <= bias)
+    {
+      // Upper bound: 1 << dest_bitsize
+      upper_bound = 0;
+      upper_bound = (upper_bound << exp_bs) | (bias + dest_bitsize);
+      upper_bound = (upper_bound << frac_bs);
+    }
+  else
+    {
+      // Upper bound: +inf
+      upper_bound = 0;
+      upper_bound = (upper_bound << exp_bs) | ((bias << 1) | 1);
+      upper_bound = (upper_bound << frac_bs);
+    }
+  Inst *lb = bb->value_inst(lower_bound, inst->bitsize);
+  Inst *ub = bb->value_inst(upper_bound, inst->bitsize);
+  Inst *low_ok = bb->build_inst(Op::FLT, lb, inst);
+  Inst *high_ok = bb->build_inst(Op::FLT, inst, ub);
+  Inst *ok = bb->build_inst(Op::AND, low_ok, high_ok);
+  bb->build_inst(Op::UB, bb->build_inst(Op::NOT, ok));
+}
+
+void Converter::ub_if_f2s_out_of_range(Inst *inst, unsigned dest_bitsize)
+{
+  unsigned __int128 lower_bound, upper_bound;
+  auto [exp_bs, sig_bs] = fp_exp_sig_size(inst->bitsize);
+  uint64_t frac_bs = sig_bs - 1;
+  uint64_t bias = (1 << (exp_bs - 1)) - 1;
+
+  Op op_lb = Op::FLT;
+  if (dest_bitsize == 1)
+    {
+      // Lower bound: -2.0
+      lower_bound = 1;
+      lower_bound = (lower_bound << exp_bs) | (bias + 1);
+      lower_bound = (lower_bound << frac_bs);
+    }
+  else if (dest_bitsize < sig_bs)
+    {
+      // Lower bound: -((1 << (dest_bitsize - 1)) + 1)
+      lower_bound = 1;
+      lower_bound = (lower_bound << exp_bs) | (bias + dest_bitsize - 1);
+      lower_bound = (lower_bound << frac_bs)
+	| (((unsigned __int128)1) << (sig_bs - dest_bitsize));
+    }
+  else if (dest_bitsize <= bias + 1)
+    {
+      // Lower bound: -(1 << (dest_bitsize - 1))
+      lower_bound = 1;
+      lower_bound = (lower_bound << exp_bs) | (bias + dest_bitsize - 1);
+      lower_bound = (lower_bound << frac_bs);
+      op_lb = Op::FLE;
+    }
+  else
+    {
+      // Lower bound: -inf
+      lower_bound = 1;
+      lower_bound = (lower_bound << exp_bs) | ((bias << 1) | 1);
+      lower_bound = (lower_bound << frac_bs);
+    }
+
+  if ((dest_bitsize - 1) <= bias)
+    {
+      // Upper bound: 1 << (dest_bitsize - 1)
+      upper_bound = 0;
+      upper_bound = (upper_bound << exp_bs) | (bias + dest_bitsize - 1);
+      upper_bound = (upper_bound << frac_bs);
+    }
+  else
+    {
+      // Upper bound: +inf
+      upper_bound = 0;
+      upper_bound = (upper_bound << exp_bs) | ((bias << 1) | 1);
+      upper_bound = (upper_bound << frac_bs);
+    }
+  Inst *lb = bb->value_inst(lower_bound, inst->bitsize);
+  Inst *ub = bb->value_inst(upper_bound, inst->bitsize);
+  Inst *low_ok = bb->build_inst(op_lb, lb, inst);
+  Inst *high_ok = bb->build_inst(Op::FLT, inst, ub);
+  Inst *ok = bb->build_inst(Op::AND, low_ok, high_ok);
+  bb->build_inst(Op::UB, bb->build_inst(Op::NOT, ok));
+}
+
 // Convert a scalar value of src_type to dest_type.
 std::tuple<Inst *, Inst *, Inst *> Converter::type_convert(Inst *inst, Inst *indef, Inst *prov, tree src_type, tree dest_type)
 {
@@ -2679,48 +2776,17 @@ std::tuple<Inst *, Inst *, Inst *> Converter::type_convert(Inst *inst, Inst *ind
 	  || TREE_CODE(dest_type) == BITINT_TYPE
 	  || TREE_CODE(dest_type) == ENUMERAL_TYPE)
 	{
-	  unsigned src_bitsize = inst->bitsize;
 	  unsigned dest_bitsize = bitsize_for_type(dest_type);
 
 	  // The result is UB if the floating point value is out of range
 	  // for the integer.
-	  Inst *min = tree2inst(TYPE_MIN_VALUE(dest_type));
-	  Inst *max = tree2inst(TYPE_MAX_VALUE(dest_type));
-	  // TODO: Handle dest bitsize > 128
-	  if (inst->bitsize == 16 && max->bitsize <= 128)
-	    {
-	      max = bb->value_inst(65504, max->bitsize);
-	      if (!TYPE_UNSIGNED(dest_type))
-		min = bb->value_inst(-65504, min->bitsize);
-	    }
-	  Op op = TYPE_UNSIGNED(dest_type) ? Op::U2F : Op::S2F;
-	  Inst *fmin = bb->build_inst(op, min, src_bitsize);
-	  Inst *fmax = bb->build_inst(op, max, src_bitsize);
-	  Inst *clow = bb->build_inst(Op::FLE, fmin, inst);
-	  Inst *chigh = bb->build_inst(Op::FLE, inst, fmax);
-	  Inst *is_in_range = bb->build_inst(Op::AND, clow, chigh);
-	  Inst *is_ub = bb->build_inst(Op::NOT, is_in_range);
-	  bb->build_inst(Op::UB, is_ub);
+	  if (TYPE_UNSIGNED(dest_type))
+	    ub_if_f2u_out_of_range(inst, dest_bitsize);
+	  else
+	    ub_if_f2s_out_of_range(inst, dest_bitsize);
 
-	  op = TYPE_UNSIGNED(dest_type) ? Op::F2U : Op::F2S;
+	  Op op = TYPE_UNSIGNED(dest_type) ? Op::F2U : Op::F2S;
 	  Inst *res = bb->build_inst(op, inst, dest_bitsize);
-
-	  // The UB checks above are not completely correct when the
-	  // floating-point mantissa has fewer bits than the source
-	  // bitsize, as the limit then gets rounded up and the result
-	  // may overflow.
-	  // Check this case by converting to a larger size.
-	  if (src_bitsize <= dest_bitsize)
-	    {
-	      Inst *val = bb->build_inst(op, inst, dest_bitsize + 1);
-	      op = TYPE_UNSIGNED(dest_type) ? Op::ZEXT : Op::SEXT;
-	      Inst *eres = bb->build_inst(op, res, val->bitsize);
-	      Inst *is_ub = bb->build_inst(Op::NE, val, eres);
-	      bb->build_inst(Op::UB, is_ub);
-	    }
-	  // TODO: Implement better UB checks that are both efficient
-	  // and correct.
-
 	  return {res, res_indef, nullptr};
 	}
       if (FLOAT_TYPE_P(dest_type))
