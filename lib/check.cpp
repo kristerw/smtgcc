@@ -15,6 +15,7 @@
 #include <cinttypes>
 #include <functional>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "smtgcc.h"
 
@@ -283,6 +284,8 @@ class Converter : Simplify_config {
   Inst *canonicalize_add(Inst *inst);
   bool reprocess_dest_func();
   Inst *cse_icomparison(Op op, Inst *arg1, Inst *arg2);
+  bool is_redundant_array_set(Inst *array, Inst *addr, Inst *value,
+			      std::unordered_set<Inst *>& visited);
 
 public:
   Inst *build_inst(Op op) final;
@@ -1506,28 +1509,67 @@ Inst *Converter::build_inst(Op op, Inst *arg1, Inst *arg2)
   return inst;
 }
 
+bool Converter::is_redundant_array_set(Inst *array, Inst *addr, Inst *value, std::unordered_set<Inst *>& visited)
+{
+  for (;;)
+    {
+      if (array->op == Op::MEM_FLAG_ARRAY
+	  || array->op == Op::MEM_INDEF_ARRAY
+	  || array->op == Op::MEM_SIZE_ARRAY)
+	return is_value_zero(value);
+      else if (array->op == Op::ARRAY_SET_FLAG
+	       || array->op == Op::ARRAY_SET_INDEF
+	       || array->op == Op::ARRAY_SET_SIZE)
+	{
+	  if (array->args[1] == addr)
+	    return array->args[2] == value;
+	  if (may_alias(addr, array->args[1]))
+	    return false;
+	}
+      else if (array->op == Op::ITE)
+	{
+	  if (!visited.contains(array->args[1])
+	      && !is_redundant_array_set(array->args[1], addr, value, visited))
+	    return false;
+	  else
+	    visited.insert(array->args[1]);
+	  if (!visited.contains(array->args[2])
+	      && !is_redundant_array_set(array->args[2], addr, value, visited))
+	    return false;
+	  else
+	    visited.insert(array->args[2]);
+	  return true;
+	}
+      else
+	return false;
+
+      array = array->args[0];
+    }
+}
+
 Inst *Converter::build_inst(Op op, Inst *arg1, Inst *arg2, Inst *arg3)
 {
   arg1 = canonicalize_and_or(arg1);
   arg2 = canonicalize_and_or(arg2);
   arg3 = canonicalize_and_or(arg3);
-  if (op == Op::ARRAY_STORE
-      || op == Op::ARRAY_SET_FLAG
-      || op == Op::ARRAY_SET_INDEF)
+  if (op == Op::ARRAY_SET_FLAG
+      || op == Op::ARRAY_SET_INDEF
+      || op == Op::ARRAY_SET_SIZE)
     {
-      Inst *array = arg1;
-      Inst *addr = arg2;
-      Inst *value = arg3;
-      if (array->op == Op::MEM_FLAG_ARRAY && is_value_zero(value))
-	return array;
-      if (array->op == Op::MEM_INDEF_ARRAY && is_value_zero(value))
-	return array;
-      if (array->op == op && array->args[1] == addr)
+      std::unordered_set<Inst *> visited;
+      if (is_redundant_array_set(arg1, arg2, arg3, visited))
+	return arg1;
+      if (arg1->op == op && arg1->args[1] == arg2)
+	return build_inst(op, arg1->args[0], arg2, arg3);
+    }
+  else if (op == Op::ARRAY_STORE)
+    {
+      if (arg1->op == op && arg1->args[1] == arg2)
 	{
-	  if (arg1->args[2] == value)
-	    return array;
+	  if (arg1->args[2] == arg3)
+	    return arg1;
 	  else
-	    return build_inst(op, array->args[0], addr, value);
+	    return build_inst(op, arg1->args[0], arg2, arg3);
 	}
     }
   Inst *inst = cse.get_inst(op, arg1, arg2, arg3);
