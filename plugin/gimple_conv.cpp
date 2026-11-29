@@ -597,6 +597,10 @@ bool Converter::type_need_constrain(tree type)
     return true;
   if (TREE_CODE(type) == BOOLEAN_TYPE)
     return true;
+#ifdef SMTGCC_RISCV
+  if (BITINT_TYPE_P(type))
+    return true;
+#endif
   if (TREE_CODE(type) == RECORD_TYPE)
     {
       for (tree fld = TYPE_FIELDS(type); fld; fld = DECL_CHAIN(fld))
@@ -706,6 +710,16 @@ void Converter::constrain_src_value(Inst *inst, tree type, Inst *mem_flags)
       build_ub_assume(bb, bb->build_inst(Op::NE, inst, tmp));
       return;
     }
+#ifdef SMTGCC_RISCV
+  if (BITINT_TYPE_P(type) && inst->bitsize != bitsize_for_type(type))
+    {
+      Inst *tmp = bb->build_trunc(inst, bitsize_for_type(type));
+      Op op = TYPE_UNSIGNED(type) ? Op::ZEXT : Op::SEXT;
+      tmp = bb->build_inst(op, tmp, inst->bitsize);
+      build_ub_assume(bb, bb->build_inst(Op::NE, inst, tmp));
+      return;
+    }
+#endif
 
   if (TREE_CODE(type) == RECORD_TYPE)
     {
@@ -1079,6 +1093,12 @@ std::pair<Inst *, Inst *> Converter::to_mem_repr(Inst *inst, Inst *indef, tree t
     }
   else if (BITINT_TYPE_P(type))
     {
+#ifdef SMTGCC_RISCV
+      Op op = TYPE_UNSIGNED(type) ? Op::ZEXT : Op::SEXT;
+      inst = bb->build_inst(op, inst, bitsize);
+      if (indef)
+	indef = bb->build_inst(Op::SEXT, indef, bitsize);
+#else
       uint64_t padding_bitsize = bitsize - inst->bitsize;
       if (!indef)
 	indef = bb->value_inst(0, inst->bitsize);
@@ -1087,6 +1107,7 @@ std::pair<Inst *, Inst *> Converter::to_mem_repr(Inst *inst, Inst *indef, tree t
       Inst *padding_indef = bb->value_inst(-1, padding_bitsize);
       inst = bb->build_inst(Op::CONCAT, padding, inst);
       indef = bb->build_inst(Op::CONCAT, padding_indef, indef);
+#endif
     }
   else if (VECTOR_TYPE_P(type)
 	   && TREE_CODE(TREE_TYPE(type)) == BOOLEAN_TYPE
