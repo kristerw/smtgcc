@@ -143,10 +143,8 @@ telling us that the output IR of the dce pass is not a refinement of the input t
 
 ### Limitations
 Limitations in the current version:
-* Function calls are not implemented.
 * Exceptions are not implemented.
 * Only tested on C and C++ source code.
-* Only little endian targets are supported.
 * Irreducible loops are not handled.
 * Memory semantics is not correct:
   - Strict aliasing does not work, so you must pass `-fno-strict-aliasing` to the compiler.
