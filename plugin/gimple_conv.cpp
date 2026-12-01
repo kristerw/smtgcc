@@ -93,6 +93,7 @@ struct Converter {
   std::map<Inst *, Inst *> inst2memory_flagsx;
   std::map<Inst *, Inst *> inst2id;
   std::map<function *, std::vector<uint64_t>> fun2local_ids;
+  std::vector<std::pair<Inst*, tree>> pointer_args;
   std::vector<Inst *> static_var_ids;
   std::vector<Inst *> constrain_ptr_id;
   Inst *retval = nullptr;
@@ -130,7 +131,8 @@ struct Converter {
   Inst *get_res_indef(Inst *arg1_indef, Inst *arg2_indef, tree lhs_type);
   Inst *get_res_indef(Inst *arg1_indef, Inst *arg2_indef, Inst *arg3_indef, tree lhs_type);
   void alignment_check(tree expr, Inst *ptr);
-  void assume_alignment(tree expr, Inst *ptr);
+  Inst *gen_is_valid_c_ptr(tree type, Inst *ptr, Inst *ptr_prov,
+			   bool accept_null = true);
   void process_decl(tree decl);
   Addr process_array_ref(tree expr, bool is_mem_access);
   Addr process_component_ref(tree expr, bool is_mem_access);
@@ -1917,17 +1919,43 @@ void Converter::alignment_check(tree expr, Inst *ptr)
     }
 }
 
-void Converter::assume_alignment(tree type, Inst *ptr)
+Inst *Converter::gen_is_valid_c_ptr(tree type, Inst *ptr, Inst *prov, bool accept_null)
 {
-  uint32_t alignment = TYPE_ALIGN(type) / 8;
+  assert(POINTER_TYPE_P(type));
+
+  // It is UB if the pointer provenance does not correspond to the address.
+  Inst *is_invalid = bb->build_inst(Op::IS_UB_MEM_ACCESS0, ptr, prov);
+  Inst *is_valid = bb->build_inst(Op::NOT, is_invalid);
+
+  // The pointer must point to valid memory, be one position past
+  // valid memory, or be NULL.
+  Inst *mem_size = bb->build_inst(Op::GET_MEM_SIZE, prov);
+  Inst *zero_size = bb->value_inst(0, mem_size->bitsize);
+  Inst *valid_size = bb->build_inst(Op::NE, mem_size, zero_size);
+  Inst *offset = bb->build_extract_offset(ptr);
+  Inst *valid_offset = bb->build_inst(Op::ULE, offset, mem_size);
+  Inst *valid_ptr = bb->build_inst(Op::AND, valid_size, valid_offset);
+  is_valid = bb->build_inst(Op::AND, is_valid, valid_size);
+  if (accept_null)
+    {
+      Inst *zero_ptr = bb->value_inst(0, ptr->bitsize);
+      Inst *is_null = bb->build_inst(Op::EQ, ptr, zero_ptr);
+      valid_ptr = bb->build_inst(Op::OR, valid_ptr, is_null);
+    }
+  is_valid = bb->build_inst(Op::AND, is_valid, valid_ptr);
+
+  // The address must be correctly aligned for the type.
+  uint32_t alignment = TYPE_ALIGN(TREE_TYPE(type)) / 8;
   if (alignment > 1)
     {
       assert((alignment & (alignment - 1)) == 0);
       Inst *extract = bb->build_trunc(ptr, __builtin_ctz(alignment));
       Inst *zero = bb->value_inst(0, extract->bitsize);
       Inst *cond = bb->build_inst(Op::EQ, extract, zero);
-      bb->build_inst(Op::ASSUME, cond);
+      is_valid = bb->build_inst(Op::AND, is_valid, cond);
     }
+
+  return is_valid;
 }
 
 // Classify the object as local or global Op::MEMORY.
@@ -2778,8 +2806,13 @@ std::tuple<Inst *, Inst *, Inst *> Converter::type_convert(Inst *inst, Inst *ind
 	      assert(!POINTER_TYPE_P(src_type) || prov);
 	      if (!prov)
 		prov = extract_id(bb, inst);
+	      if (role == Function_role::ver)
+		{
+		  Inst *is_valid = gen_is_valid_c_ptr(dest_type, inst, prov);
+		  bb->build_inst(Op::UB, bb->build_inst(Op::NOT, is_valid));
+		}
 	    }
-	  if (TREE_CODE(dest_type) == BOOLEAN_TYPE && dest_prec > 1)
+	  else if (TREE_CODE(dest_type) == BOOLEAN_TYPE && dest_prec > 1)
 	    check_wide_bool(inst, dest_type);
 	  return {inst, res_indef, prov};
 	}
@@ -3702,6 +3735,13 @@ std::tuple<Inst *, Inst *, Inst *> Converter::process_binary_int(enum tree_code 
 	    Inst *is_ub =
 	      bb->build_inst(Op::ITE, is_sub, sub_overflow, add_overflow);
 	    bb->build_inst(Op::UB, is_ub);
+	  }
+
+	if (role == Function_role::ver)
+	  {
+	    Inst *is_valid =
+	      gen_is_valid_c_ptr(lhs_type, ptr, arg1_prov, false);
+	    bb->build_inst(Op::UB, bb->build_inst(Op::NOT, is_valid));
 	  }
 
 	return {ptr, res_indef, arg1_prov};
@@ -4733,8 +4773,21 @@ void Converter::process_gimple_assign(gimple *stmt)
       }
       break;
     case GIMPLE_SINGLE_RHS:
-      std::tie(inst, indef, prov) =
-	tree2inst_indef_prov(gimple_assign_rhs1(stmt));
+      {
+	tree rhs1 = gimple_assign_rhs1(stmt);
+	std::tie(inst, indef, prov) = tree2inst_indef_prov(rhs1);
+	if (role == Function_role::ver)
+	  {
+	    // The assignment may change the pointer type. Check that it
+	    // is still valid.
+	    tree lhs_type = TREE_TYPE(gimple_assign_lhs(stmt));
+	    if (POINTER_TYPE_P(lhs_type))
+	      {
+		Inst *is_valid = gen_is_valid_c_ptr(lhs_type, inst, prov);
+		bb->build_inst(Op::UB, bb->build_inst(Op::NOT, is_valid));
+	      }
+	  }
+      }
       break;
     default:
       throw Not_implemented("unknown get_gimple_rhs_class");
@@ -9738,7 +9791,6 @@ void Converter::process_func_args()
     throw Not_implemented("C++ constructor");
   if (DECL_CXX_DESTRUCTOR_P(fun->decl))
     throw Not_implemented("C++ destructor");
-  std::vector<std::pair<Inst*, tree>> pointers;
   tree fntype = TREE_TYPE(fun->decl);
   bitmap nonnullargs = get_nonnull_args(fntype);
   tree decl;
@@ -9802,7 +9854,7 @@ void Converter::process_func_args()
 		    }
 		}
 	      else
-		pointers.push_back({param_inst, decl});
+		pointer_args.push_back({param_inst, decl});
 	    }
 
 	  // Constrain the value for non-pointers. Pointers must wait until
@@ -9847,13 +9899,6 @@ void Converter::process_func_args()
 	}
 
       param_number++;
-    }
-
-  for (auto [param_inst, decl] : pointers)
-    {
-      constrain_src_value(param_inst, TREE_TYPE(decl));
-      if (role == Function_role::ver)
-	assume_alignment(TREE_TYPE(TREE_TYPE(decl)), param_inst);
     }
 
   BITMAP_FREE(nonnullargs);
@@ -10368,17 +10413,39 @@ Function *Converter::process_function()
   process_function_body();
   init_bb->build_br_inst(func->bbs[first_func_bb_idx]);
 
-  // We did not have all information necessary in constrain_src_value to
-  // constrain pointers. Add the constraints now when the whole function
-  // has been processed.
-  for (auto id : constrain_ptr_id)
+  // We did not have all information necessary to constrain pointers when
+  // the pointers were created. Add the constraints now when the whole
+  // function has been processed.
+  bb = init_bb;
+  for (auto [param_inst, decl] : pointer_args)
     {
-      for (auto static_var_id : static_var_ids)
+      constrain_src_value(param_inst, TREE_TYPE(decl));
+      if (role == Function_role::ver)
 	{
-	  Inst *cond = create_inst(Op::EQ, id, static_var_id);
-	  cond->insert_after(id);
-	  Inst *ub = create_inst(Op::UB, cond);
-	  ub->insert_after(cond);
+	  Inst *id = tree2prov.at(decl);
+	  Inst *is_valid = gen_is_valid_c_ptr(TREE_TYPE(decl), param_inst, id);
+	  bb->build_inst(Op::ASSUME, is_valid);
+	}
+    }
+  if (!static_var_ids.empty())
+    {
+      auto inst_comp = [](const Inst* a, const Inst* b) {
+	return a->id < b->id;
+      };
+      std::sort(static_var_ids.begin(), static_var_ids.end(), inst_comp);
+      std::sort(constrain_ptr_id.begin(), constrain_ptr_id.end(), inst_comp);
+      constrain_ptr_id.erase(std::unique(constrain_ptr_id.begin(),
+					 constrain_ptr_id.end()),
+			     constrain_ptr_id.end());
+      for (auto id : constrain_ptr_id)
+	{
+	  for (auto static_var_id : static_var_ids)
+	    {
+	      Inst *cond = create_inst(Op::EQ, id, static_var_id);
+	      cond->insert_after(id);
+	      Inst *ub = create_inst(Op::UB, cond);
+	      ub->insert_after(cond);
+	    }
 	}
     }
 
