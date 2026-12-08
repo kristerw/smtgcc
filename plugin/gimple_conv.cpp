@@ -599,6 +599,9 @@ bool Converter::type_need_constrain(tree type)
     return true;
   if (TREE_CODE(type) == BOOLEAN_TYPE)
     return true;
+  if (TREE_CODE(type) == INTEGER_TYPE
+      && bitsize_for_type(type) != 8 * bytesize_for_type(type))
+    return true;
 #ifdef SMTGCC_RISCV
   if (BITINT_TYPE_P(type))
     return true;
@@ -703,7 +706,7 @@ void Converter::constrain_src_value(Inst *inst, tree type, Inst *mem_flags)
 	build_ub_assume(bb, bb->build_inst(Op::IS_NONCANONICAL_NAN, inst));
       return;
     }
-  if (TREE_CODE(type) == BOOLEAN_TYPE
+  if ((TREE_CODE(type) == BOOLEAN_TYPE || TREE_CODE(type) == INTEGER_TYPE)
       && inst->bitsize != bitsize_for_type(type))
     {
       Inst *tmp = bb->build_trunc(inst, bitsize_for_type(type));
