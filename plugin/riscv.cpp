@@ -391,8 +391,7 @@ Inst *extract_vec_elem(Basic_block *bb, Inst *inst, uint32_t elem_bitsize, uint3
 
 Inst *param_in_mem(Basic_block *bb, riscv_state& rstate, Inst *value)
 {
-  if ((value->bitsize & 7) != 0)
-    value = bb->build_inst(Op::ZEXT, value, (value->bitsize + 7) & ~7);
+  assert((value->bitsize & 7) == 0);
   Module *module = rstate.module;
   Inst *id = rstate.next_local_mem_id();
   Inst *mem_size = bb->value_inst(value->bitsize / 8, module->ptr_offset_bits);
@@ -588,6 +587,15 @@ riscv_state setup_riscv_function(CommonState *state, Function *src_func, functio
 	}
       else
 	{
+	  if (TREE_CODE(type) == BOOLEAN_TYPE || BITINT_TYPE_P(type))
+	    {
+	      uint64_t in_mem_bitsize = get_int_cst_val(TYPE_SIZE(type));
+	      if (param->bitsize < in_mem_bitsize)
+		{
+		  Op op = TYPE_UNSIGNED(type) ? Op::ZEXT : Op::SEXT;
+		  param = bb->build_inst(op, param, in_mem_bitsize);
+		}
+	    }
 	  Inst *ptr = param_in_mem(bb, rstate, param);
 	  if (reg_nbr > RiscvRegIdx::x17)
 	    stack_values.push_back(ptr);
