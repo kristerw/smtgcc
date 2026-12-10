@@ -50,49 +50,90 @@ struct struct_elem {
   uint64_t bit_offset;
 };
 
-// Flatten structure fields as described in the hardware floating-point
-// calling convention.
-// Returns false if the structure cannot be handled by the calling convention
-// (and therefore must fall back to the integer calling convention).
-bool flatten_struct(riscv_state *rstate, tree struct_type, std::vector<struct_elem>& elems, int& nof_r, int& nof_f, uint64_t bitoffset = 0)
+bool flatten_type(riscv_state *rstate, tree type, std::vector<struct_elem>& elems, int& nof_r, int& nof_f, uint64_t bitoffset)
 {
-  for (tree fld = TYPE_FIELDS(struct_type); fld; fld = DECL_CHAIN(fld))
+  if (TREE_CODE(type) == RECORD_TYPE)
     {
-      if (TREE_CODE(fld) != FIELD_DECL)
-	continue;
-      tree type = TREE_TYPE(fld);
-      if (!TYPE_SIZE(type))
-	return false;
+      for (tree fld = TYPE_FIELDS(type); fld; fld = DECL_CHAIN(fld))
+	{
+	  if (TREE_CODE(fld) != FIELD_DECL)
+	    continue;
+	  type = TREE_TYPE(fld);
+	  if (!TYPE_SIZE(type))
+	    return false;
+	  uint64_t bitsize = bitsize_for_type(type);
+	  if (bitsize == 0)
+	    continue;
+	  uint64_t off = get_int_cst_val(DECL_FIELD_OFFSET(fld));
+	  uint64_t bitoff = get_int_cst_val(DECL_FIELD_BIT_OFFSET(fld));
+	  uint64_t fld_bitoffset = 8 * off + bitoff + bitoffset;
+	  if (!flatten_type(rstate, type, elems, nof_r, nof_f, fld_bitoffset))
+	    return false;
+	}
+    }
+  else
+    {
       uint64_t bitsize = bitsize_for_type(type);
-      if (bitsize == 0)
-	continue;
-      uint64_t off = get_int_cst_val(DECL_FIELD_OFFSET(fld));
-      uint64_t bitoff = get_int_cst_val(DECL_FIELD_BIT_OFFSET(fld));
-      uint64_t fld_bitoffset = 8 * off + bitoff + bitoffset;
       if (SCALAR_FLOAT_TYPE_P(type) && bitsize <= rstate->freg_bitsize)
 	{
-	  elems.push_back({fld, fld_bitoffset});
+	  elems.push_back({type, bitoffset});
 	  nof_f++;
 	}
       else if (COMPLEX_FLOAT_TYPE_P(type) &&
 	       bitsize <= 2 * rstate->freg_bitsize)
 	{
-	  elems.push_back({fld, fld_bitoffset});
+	  elems.push_back({type, bitoffset});
 	  nof_f += 2;
 	}
       else if (INTEGRAL_TYPE_P(type) && bitsize <= rstate->reg_bitsize)
 	{
-	  elems.push_back({fld, fld_bitoffset});
+	  elems.push_back({type, bitoffset});
 	  nof_r++;
 	}
-      else if (TREE_CODE(type) == RECORD_TYPE)
+      else if (TREE_CODE(type) == ARRAY_TYPE)
 	{
-	  if (!flatten_struct(rstate, type, elems, nof_r, nof_f, fld_bitoffset))
+	  tree elem_type = TREE_TYPE(type);
+	  uint64_t elem_bitsize = bitsize_for_type(elem_type);
+	  if (elem_bitsize == 0)
+	    {
+	      // Arrays of zero-sized elements are ignored.
+	      return true;
+	    }
+	  tree domain = TYPE_DOMAIN(type);
+	  if (!domain)
 	    return false;
+	  tree min = TYPE_MIN_VALUE(domain);
+	  tree max = TYPE_MAX_VALUE(domain);
+	  if (!max)
+	    return false;
+	  uint64_t nof_elem = get_int_cst_val(max) - get_int_cst_val(min) + 1;
+	  if (nof_elem != 1 && nof_elem != 2)
+	    return false;
+	  // Arrays of 1 or 2 elements are treated as a structure with one or
+	  // two elements.
+	  if (!flatten_type(rstate, elem_type, elems, nof_r, nof_f, bitoffset))
+	    return false;
+	  if (nof_elem == 2)
+	    {
+	      if (!flatten_type(rstate, elem_type, elems, nof_r, nof_f,
+				bitoffset + elem_bitsize))
+		return false;
+	    }
 	}
       else
 	return false;
     }
+  return true;
+}
+
+// Flatten structure fields as described in the hardware floating-point
+// calling convention.
+// Returns false if the structure cannot be handled by the calling convention
+// (and therefore must fall back to the integer calling convention).
+bool flatten_struct(riscv_state *rstate, tree type, std::vector<struct_elem>& elems, int& nof_r, int& nof_f)
+{
+  if (!flatten_type(rstate, type, elems, nof_r, nof_f, 0))
+    return false;
 
   if (nof_f == 0)
     return false;
@@ -117,10 +158,9 @@ std::optional<Regs> regs_for_fp_struct(riscv_state *rstate, Inst *value, tree st
   Regs regs;
   int reg_nbr = 0;
   int freg_nbr = 0;
-  for (auto [fld, fld_bitoffset] : elems)
+  for (auto [type, bitoffset] : elems)
     {
-      tree type = TREE_TYPE(fld);
-      uint64_t low_val = fld_bitoffset;
+      uint64_t low_val = bitoffset;
       uint64_t high_val = low_val + bitsize_for_type(type) - 1;
       Inst *inst = bb->build_inst(Op::EXTRACT, value, high_val, low_val);
       if (SCALAR_FLOAT_TYPE_P(type))
@@ -258,9 +298,8 @@ void build_return(riscv_state *rstate, Function *src_func, function *fun, uint32
       uint32_t reg_nbr = RiscvRegIdx::x10;
       uint32_t freg_nbr = RiscvRegIdx::f10;
       Inst *retval = nullptr;
-      for (auto [fld, fld_bitoffset] : elems)
+      for (auto [type, bitoffset] : elems)
 	{
-	  tree type = TREE_TYPE(fld);
 	  uint64_t type_bitsize = bitsize_for_type(type);
 	  Inst *value = nullptr;
 	  if (SCALAR_FLOAT_TYPE_P(type))
@@ -284,10 +323,10 @@ void build_return(riscv_state *rstate, Function *src_func, function *fun, uint32
 	      retval_phi->add_phi_arg(value, rstate->return_bb);
 	      return;
 	    }
-	  if (fld_bitoffset > 0 && (!retval || retval->bitsize < fld_bitoffset))
+	  if (bitoffset > 0 && (!retval || retval->bitsize < bitoffset))
 	    {
 	      uint64_t nof_pad =
-		retval ? fld_bitoffset - retval->bitsize : fld_bitoffset;
+		retval ? bitoffset - retval->bitsize : bitoffset;
 	      Inst *pad = bb->value_inst(0, nof_pad);
 	      if (retval)
 		retval = bb->build_inst(Op::CONCAT, pad, retval);
