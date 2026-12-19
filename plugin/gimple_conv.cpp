@@ -3523,7 +3523,9 @@ std::tuple<Inst *, Inst *, Inst *> Converter::process_binary_int(enum tree_code 
 	// operation is UB if the shift amount does not fit in the
 	// truncated size.
 	assert(arg1->bitsize > 1);
-	arg2 = bb->build_trunc(arg2, std::bit_width(arg1->bitsize - 1));
+	uint32_t trunc_bitsize = std::bit_width(arg1->bitsize - 1);
+	if (arg2->bitsize > trunc_bitsize)
+	  arg2 = bb->build_trunc(arg2, trunc_bitsize);
 	arg2 = bb->build_inst(Op::ZEXT, arg2, arg1->bitsize);
 
 	Inst *res_indef = arg1_indef;
@@ -3544,7 +3546,9 @@ std::tuple<Inst *, Inst *, Inst *> Converter::process_binary_int(enum tree_code 
 	// operation is UB if the shift amount does not fit in the
 	// truncated size.
 	assert(arg1->bitsize > 1);
-	arg2 = bb->build_trunc(arg2, std::bit_width(arg1->bitsize - 1));
+	uint32_t trunc_bitsize = std::bit_width(arg1->bitsize - 1);
+	if (arg2->bitsize > trunc_bitsize)
+	  arg2 = bb->build_trunc(arg2, trunc_bitsize);
 	arg2 = bb->build_inst(Op::ZEXT, arg2, arg1->bitsize);
 
 	Inst *concat = bb->build_inst(Op::CONCAT, arg1, arg1);
@@ -3572,7 +3576,9 @@ std::tuple<Inst *, Inst *, Inst *> Converter::process_binary_int(enum tree_code 
 	// operation is UB if the shift amount does not fit in the
 	// truncated size.
 	assert(arg1->bitsize > 1);
-	arg2 = bb->build_trunc(arg2, std::bit_width(arg1->bitsize - 1));
+	uint32_t trunc_bitsize = std::bit_width(arg1->bitsize - 1);
+	if (arg2->bitsize > trunc_bitsize)
+	  arg2 = bb->build_trunc(arg2, trunc_bitsize);
 	arg2 = bb->build_inst(Op::ZEXT, arg2, arg1->bitsize);
 
 	Inst *concat = bb->build_inst(Op::CONCAT, arg1, arg1);
@@ -3604,7 +3610,9 @@ std::tuple<Inst *, Inst *, Inst *> Converter::process_binary_int(enum tree_code 
 	// operation is UB if the shift amount does not fit in the
 	// truncated size.
 	assert(arg1->bitsize > 1);
-	arg2 = bb->build_trunc(arg2, std::bit_width(arg1->bitsize - 1));
+	uint32_t trunc_bitsize = std::bit_width(arg1->bitsize - 1);
+	if (arg2->bitsize > trunc_bitsize)
+	  arg2 = bb->build_trunc(arg2, trunc_bitsize);
 	arg2 = bb->build_inst(Op::ZEXT, arg2, arg1->bitsize);
 
 	Inst *res_indef = arg1_indef;
