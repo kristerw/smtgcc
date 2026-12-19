@@ -1791,6 +1791,14 @@ Inst *Converter::get_res_indef(Inst *arg1_indef, Inst *arg2_indef, Inst *arg3_in
   return res_indef;
 }
 
+bool is_flex_array(tree expr)
+{
+  bool is_trailing_array;
+  if (!array_ref_flexible_size_p(expr, &is_trailing_array))
+    return false;
+  return is_trailing_array;
+}
+
 Addr Converter::process_array_ref(tree expr, bool is_mem_access)
 {
   tree array = TREE_OPERAND(expr, 0);
@@ -1847,7 +1855,7 @@ Addr Converter::process_array_ref(tree expr, bool is_mem_access)
 
   // Check that the index is within range. If the array has no max index,
   // we instead check that it fits within the maximal object size.
-  if (max_inst && !array_ref_flexible_size_p(expr))
+  if (max_inst && !is_flex_array(expr))
     {
       if (is_value_m1(max_inst))
 	bb->build_inst(Op::UB, bb->value_inst(1, 1));
