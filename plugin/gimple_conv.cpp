@@ -233,6 +233,8 @@ struct Converter {
   void process_cfn_cond_binary(gimple *stmt, tree_code code);
   void process_cfn_cond_len_binary(gimple *stmt, tree_code code);
   void process_cfn_cond_fminmax(gimple *stmt);
+  void process_cfn_cond_vec_cmp(gimple *stmt);
+  void process_cfn_cond_len_vec_cmp(gimple *stmt);
   void process_cfn_copysign(gimple *stmt);
   void process_cfn_ctz(gimple *stmt);
   void process_cfn_div_pow2(gimple *stmt);
@@ -5783,7 +5785,7 @@ std::pair<Inst*, Inst*> Converter::gen_cfn_cond_binary(tree_code code, Inst *con
     {
       std::tie(op_inst, op_indef) =
 	process_binary_vec(code, arg1, arg1_indef, arg2, arg2_indef,
-			   arg1_type, arg1_type, arg2_type, true);
+			   orig_type, arg1_type, arg2_type, true);
     }
   else
     {
@@ -5791,7 +5793,7 @@ std::pair<Inst*, Inst*> Converter::gen_cfn_cond_binary(tree_code code, Inst *con
       std::tie(op_inst, op_indef, op_prov) =
 	process_binary_scalar(code, arg1, arg1_indef, nullptr,
 			      arg2, arg2_indef, nullptr,
-			      arg1_type, arg1_type, arg2_type, true);
+			      orig_type, arg1_type, arg2_type, true);
     }
 
   Inst *res;
@@ -6016,6 +6018,75 @@ void Converter::process_cfn_cond_fminmax(gimple *stmt)
 
   if (lhs)
     process_lhs(lhs, res, res_indef);
+}
+
+void Converter::process_cfn_cond_vec_cmp(gimple *stmt)
+{
+  assert(gimple_call_num_args(stmt) == 4);
+  tree arg1_expr = gimple_call_arg(stmt, 0);
+  unsigned __int128 arg1_value = get_int_cst_val(arg1_expr);
+  assert(arg1_value < MAX_TREE_CODES);
+  tree_code code = (tree_code)arg1_value;
+  assert(TREE_CODE_CLASS(code) == tcc_comparison);
+  tree mask_expr = gimple_call_arg(stmt, 1);
+  tree mask_type = TREE_TYPE(mask_expr);
+  tree arg3_expr = gimple_call_arg(stmt, 2);
+  tree arg3_type = TREE_TYPE(arg3_expr);
+  tree arg4_expr = gimple_call_arg(stmt, 3);
+  tree arg4_type = TREE_TYPE(arg4_expr);
+  tree lhs = gimple_call_lhs(stmt);
+  tree lhs_type = TREE_TYPE(lhs);
+  if (!lhs)
+    return;
+
+  auto [mask, mask_indef] = tree2inst_indef(mask_expr);
+  auto [arg3, arg3_indef] = tree2inst_indef(arg3_expr);
+  auto [arg4, arg4_indef] = tree2inst_indef(arg4_expr);
+  Inst *zero = bb->value_inst(0, bitsize_for_type(lhs_type));
+  auto [res, res_indef] =
+    gen_cfn_cond_binary(code, mask, mask_indef, arg3, arg3_indef,
+			arg4, arg4_indef, zero, nullptr, nullptr,
+			mask_type, arg3_type, arg4_type, lhs_type);
+  process_lhs(lhs, res, res_indef);
+}
+
+void Converter::process_cfn_cond_len_vec_cmp(gimple *stmt)
+{
+  assert(gimple_call_num_args(stmt) == 6);
+  tree arg1_expr = gimple_call_arg(stmt, 0);
+  unsigned __int128 arg1_value = get_int_cst_val(arg1_expr);
+  assert(arg1_value < MAX_TREE_CODES);
+  tree_code code = (tree_code)arg1_value;
+  assert(TREE_CODE_CLASS(code) == tcc_comparison);
+  tree mask_expr = gimple_call_arg(stmt, 1);
+  tree mask_type = TREE_TYPE(mask_expr);
+  tree arg3_expr = gimple_call_arg(stmt, 2);
+  tree arg3_type = TREE_TYPE(arg3_expr);
+  tree arg4_expr = gimple_call_arg(stmt, 3);
+  tree arg4_type = TREE_TYPE(arg4_expr);
+  tree len_expr = gimple_call_arg(stmt, 4);
+  assert(TYPE_UNSIGNED(TREE_TYPE(len_expr)));
+  Inst *len = tree2inst(len_expr);
+  tree len_type = TREE_TYPE(len_expr);
+  tree bias_expr = gimple_call_arg(stmt, 5);
+  Inst *bias = tree2inst(bias_expr);
+  tree bias_type = TREE_TYPE(bias_expr);
+  tree lhs = gimple_call_lhs(stmt);
+  tree lhs_type = TREE_TYPE(lhs);
+  if (!lhs)
+    return;
+
+  auto [mask, mask_indef] = tree2inst_indef(mask_expr);
+  auto [arg3, arg3_indef] = tree2inst_indef(arg3_expr);
+  auto [arg4, arg4_indef] = tree2inst_indef(arg4_expr);
+  bias = type_convert(bias, bias_type, len_type);
+  len = bb->build_inst(Op::ADD, len, bias);
+  Inst *zero = bb->value_inst(0, bitsize_for_type(lhs_type));
+  auto [res, res_indef] =
+    gen_cfn_cond_binary(code, mask, mask_indef, arg3, arg3_indef,
+			arg4, arg4_indef, zero, nullptr, len,
+			mask_type, arg3_type, arg4_type, lhs_type);
+  process_lhs(lhs, res, res_indef);
 }
 
 void Converter::process_cfn_copysign(gimple *stmt)
@@ -8968,6 +9039,12 @@ void Converter::process_gimple_call_combined_fn(gimple *stmt)
     case CFN_COND_FMIN:
     case CFN_COND_FMAX:
       process_cfn_cond_fminmax(stmt);
+      break;
+    case CFN_COND_VEC_CMP:
+      process_cfn_cond_vec_cmp(stmt);
+      break;
+    case CFN_COND_LEN_VEC_CMP:
+      process_cfn_cond_len_vec_cmp(stmt);
       break;
     case CFN_DEFERRED_INIT:
       // DEFERRED_INIT initializes the memory. But the value is still
