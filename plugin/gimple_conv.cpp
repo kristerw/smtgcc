@@ -50,6 +50,12 @@ struct Addr {
   Inst *prov;
 };
 
+enum class Vec_part {
+  lower,
+  upper,
+  all
+};
+
 struct Converter {
   Converter(Module *module, CommonState *state, function *fun, Function_role role)
     : module{module}
@@ -292,8 +298,8 @@ struct Converter {
   void process_cfn_vec_extract(gimple *stmt);
   void process_cfn_vec_set(gimple *stmt);
   void process_cfn_vec_trunc_add_high(gimple *stmt);
-  void process_cfn_vec_widen(gimple *stmt, Op op, bool high);
-  void process_cfn_vec_widen_abd(gimple *stmt, bool high);
+  void process_cfn_vec_widen(gimple *stmt, Op op, Vec_part vec_part);
+  void process_cfn_vec_widen_abd(gimple *stmt, Vec_part vec_part);
   void process_cfn_while_ult(gimple *stmt);
   void process_cfn_xorsign(gimple *stmt);
   void process_gimple_call_smtgcc_fn(gimple *stmt);
@@ -8059,7 +8065,7 @@ void Converter::process_cfn_vec_trunc_add_high(gimple *stmt)
   process_cfn_binary(stmt, gen_elem);
 }
 
-void Converter::process_cfn_vec_widen(gimple *stmt, Op op, bool high)
+void Converter::process_cfn_vec_widen(gimple *stmt, Op op, Vec_part vec_part)
 {
   assert(gimple_call_num_args(stmt) == 2);
   tree arg1_expr = gimple_call_arg(stmt, 0);
@@ -8070,7 +8076,9 @@ void Converter::process_cfn_vec_widen(gimple *stmt, Op op, bool high)
 
   tree elem_type = TREE_TYPE(arg1_type);
   uint32_t elem_bitsize = bitsize_for_type(elem_type);
-  uint32_t nof_elem = (bitsize_for_type(arg1_type) / elem_bitsize) / 2;
+  uint32_t nof_elem = bitsize_for_type(arg1_type) / elem_bitsize;
+  if (vec_part != Vec_part::all)
+    nof_elem /= 2;
 
   tree lhs = gimple_call_lhs(stmt);
   if (!lhs)
@@ -8082,7 +8090,7 @@ void Converter::process_cfn_vec_widen(gimple *stmt, Op op, bool high)
   Inst *res_indef = nullptr;
   for (uint32_t i = 0; i < nof_elem; i++)
     {
-      uint32_t idx = high ? i + nof_elem : i;
+      uint32_t idx = vec_part == Vec_part::upper ? i + nof_elem : i;
       Inst *elem1 = extract_vec_elem(bb, arg1, elem_bitsize, idx);
       elem1 = type_convert(elem1, elem_type, lhs_elem_type);
       Inst *elem2 = extract_vec_elem(bb, arg2, elem_bitsize, idx);
@@ -8112,7 +8120,7 @@ void Converter::process_cfn_vec_widen(gimple *stmt, Op op, bool high)
   process_lhs(lhs, res, res_indef);
 }
 
-void Converter::process_cfn_vec_widen_abd(gimple *stmt, bool high)
+void Converter::process_cfn_vec_widen_abd(gimple *stmt, Vec_part vec_part)
 {
   assert(gimple_call_num_args(stmt) == 2);
   tree arg1_expr = gimple_call_arg(stmt, 0);
@@ -8123,7 +8131,9 @@ void Converter::process_cfn_vec_widen_abd(gimple *stmt, bool high)
 
   tree elem_type = TREE_TYPE(arg1_type);
   uint32_t elem_bitsize = bitsize_for_type(elem_type);
-  uint32_t nof_elem = (bitsize_for_type(arg1_type) / elem_bitsize) / 2;
+  uint32_t nof_elem = bitsize_for_type(arg1_type) / elem_bitsize;
+  if (vec_part != Vec_part::all)
+    nof_elem /= 2;
 
   tree lhs = gimple_call_lhs(stmt);
   if (!lhs)
@@ -8135,7 +8145,7 @@ void Converter::process_cfn_vec_widen_abd(gimple *stmt, bool high)
   Inst *res_indef = nullptr;
   for (uint32_t i = 0; i < nof_elem; i++)
     {
-      uint32_t idx = high ? i + nof_elem : i;
+      uint32_t idx = vec_part == Vec_part::upper ? i + nof_elem : i;
       Inst *elem1 = extract_vec_elem(bb, arg1, elem_bitsize, idx);
       elem1 = type_convert(elem1, elem_type, lhs_elem_type);
       Inst *elem2 = extract_vec_elem(bb, arg2, elem_bitsize, idx);
@@ -9126,23 +9136,32 @@ void Converter::process_gimple_call_combined_fn(gimple *stmt)
     case CFN_VEC_TRUNC_ADD_HIGH:
       process_cfn_vec_trunc_add_high(stmt);
       break;
+    case CFN_VEC_WIDEN_ABD:
+      process_cfn_vec_widen_abd(stmt, Vec_part::all);
+      break;
     case CFN_VEC_WIDEN_ABD_HI:
-      process_cfn_vec_widen_abd(stmt, true);
+      process_cfn_vec_widen_abd(stmt, Vec_part::upper);
       break;
     case CFN_VEC_WIDEN_ABD_LO:
-      process_cfn_vec_widen_abd(stmt, false);
+      process_cfn_vec_widen_abd(stmt, Vec_part::lower);
+      break;
+    case CFN_VEC_WIDEN_MINUS:
+      process_cfn_vec_widen(stmt, Op::SUB, Vec_part::all);
       break;
     case CFN_VEC_WIDEN_MINUS_HI:
-      process_cfn_vec_widen(stmt, Op::SUB, true);
+      process_cfn_vec_widen(stmt, Op::SUB, Vec_part::upper);
       break;
     case CFN_VEC_WIDEN_MINUS_LO:
-      process_cfn_vec_widen(stmt, Op::SUB, false);
+      process_cfn_vec_widen(stmt, Op::SUB, Vec_part::lower);
+      break;
+    case CFN_VEC_WIDEN_PLUS:
+      process_cfn_vec_widen(stmt, Op::ADD, Vec_part::all);
       break;
     case CFN_VEC_WIDEN_PLUS_HI:
-      process_cfn_vec_widen(stmt, Op::ADD, true);
+      process_cfn_vec_widen(stmt, Op::ADD, Vec_part::upper);
       break;
     case CFN_VEC_WIDEN_PLUS_LO:
-      process_cfn_vec_widen(stmt, Op::ADD, false);
+      process_cfn_vec_widen(stmt, Op::ADD, Vec_part::lower);
       break;
     case CFN_WHILE_ULT:
       process_cfn_while_ult(stmt);
