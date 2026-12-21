@@ -697,6 +697,26 @@ void Converter::constrain_src_value(Inst *inst, tree type, Inst *mem_flags)
 	  build_ub_assume(bb, cond);
 	}
 
+      if (TREE_CODE(type) == REFERENCE_TYPE)
+	{
+	  // The address must be correctly aligned for the type.
+	  uint32_t alignment = TYPE_ALIGN(TREE_TYPE(type)) / 8;
+	  if (alignment > 1)
+	    {
+	      assert((alignment & (alignment - 1)) == 0);
+	      Inst *extract = bb->build_trunc(inst, __builtin_ctz(alignment));
+	      Inst *zero = bb->value_inst(0, extract->bitsize);
+	      Inst *is_valid = bb->build_inst(Op::EQ, extract, zero);
+	      build_ub_assume(bb, bb->build_inst(Op::NOT, is_valid));
+	    }
+
+	  // The whole object must fit in the memory.
+	  uint64_t size = bytesize_for_type(TREE_TYPE(type));
+	  Inst *size_inst = bb->value_inst(size, inst->bitsize);
+	  Inst *is_ok = gen_r_ok(inst, id, size_inst);
+	  build_ub_assume(bb, bb->build_inst(Op::NOT, is_ok));
+	}
+
       // A pointer cannot point to a static variable that has not had
       // its address taken. But we are processing variables on demand,
       // so there may be more variables than we know at this point.
