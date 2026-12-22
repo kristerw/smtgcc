@@ -9960,6 +9960,31 @@ void Converter::process_func_args()
       else
 	tree2instruction.insert({decl, param_inst});
 
+      if (param_number == 0 && TREE_CODE(TREE_TYPE(fun->decl)) == METHOD_TYPE)
+	{
+	  tree type = TREE_TYPE(decl);
+	  assert(POINTER_TYPE_P(type));
+
+	  // The address must be correctly aligned for the type.
+	  uint32_t alignment = TYPE_ALIGN(TREE_TYPE(type)) / 8;
+	  if (alignment > 1)
+	    {
+	      assert((alignment & (alignment - 1)) == 0);
+	      Inst *extract =
+		bb->build_trunc(param_inst, __builtin_ctz(alignment));
+	      Inst *zero = bb->value_inst(0, extract->bitsize);
+	      Inst *is_valid = bb->build_inst(Op::EQ, extract, zero);
+	      build_ub_assume(bb, bb->build_inst(Op::NOT, is_valid));
+	    }
+
+	  // The whole object must fit in the memory.
+	  Inst *id = extract_id(bb, param_inst);
+	  uint64_t size = bytesize_for_type(TREE_TYPE(type));
+	  Inst *size_inst = bb->value_inst(size, param_inst->bitsize);
+	  Inst *is_ok = gen_r_ok(param_inst, id, size_inst);
+	  build_ub_assume(bb, bb->build_inst(Op::NOT, is_ok));
+	}
+
       // Pointers cannot point to local variables or to the this pointer
       // in constructors.
       // TODO: Update all pointer UB checks for this.
@@ -10418,6 +10443,31 @@ void Converter::emit_called_function(tree decl, tree lhs, std::vector<tree>& arg
 	    tree2indef.insert({decl, arg_indef});
 	  if (arg_prov)
 	    tree2prov.insert({decl, arg_prov});
+	}
+
+      if (param_number == 0 && TREE_CODE(TREE_TYPE(fn->decl)) == METHOD_TYPE)
+	{
+	  tree type = TREE_TYPE(decl);
+	  assert(POINTER_TYPE_P(type));
+
+	  // The address must be correctly aligned for the type.
+	  uint32_t alignment = TYPE_ALIGN(TREE_TYPE(type)) / 8;
+	  if (alignment > 1)
+	    {
+	      assert((alignment & (alignment - 1)) == 0);
+	      Inst *extract =
+		bb->build_trunc(arg, __builtin_ctz(alignment));
+	      Inst *zero = bb->value_inst(0, extract->bitsize);
+	      Inst *is_valid = bb->build_inst(Op::EQ, extract, zero);
+	      bb->build_inst(Op::UB, bb->build_inst(Op::NOT, is_valid));
+	    }
+
+	  // The whole object must fit in the memory.
+	  Inst *id = extract_id(bb, arg);
+	  uint64_t size = bytesize_for_type(TREE_TYPE(type));
+	  Inst *size_inst = bb->value_inst(size, arg->bitsize);
+	  Inst *is_ok = gen_r_ok(arg, id, size_inst);
+	  bb->build_inst(Op::UB, bb->build_inst(Op::NOT, is_ok));
 	}
     }
 
