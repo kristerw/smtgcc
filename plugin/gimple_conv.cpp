@@ -9937,100 +9937,96 @@ void Converter::process_func_args()
       if (bitsize <= 0)
 	throw Not_implemented("Parameter size == 0");
 
-      if (true)
+      Inst *param_nbr = bb->value_inst(param_number, 32);
+      Inst *param_bitsize = bb->value_inst(bitsize, 32);
+      Inst *param_inst = bb->build_inst(Op::PARAM, param_nbr, param_bitsize);
+      if (!is_gimple_reg(decl))
 	{
-	  Inst *param_nbr = bb->value_inst(param_number, 32);
-	  Inst *param_bitsize = bb->value_inst(bitsize, 32);
-	  Inst *param_inst =
-	    bb->build_inst(Op::PARAM, param_nbr, param_bitsize);
-	  if (!is_gimple_reg(decl))
+	  Inst *inst = to_mem_repr(param_inst, TREE_TYPE(decl));
+	  uint64_t size = inst->bitsize / 8;
+	  uint64_t id;
+	  if (state->decl2id.contains(decl))
+	    id = state->decl2id.at(decl);
+	  else
 	    {
-	      Inst *inst = to_mem_repr(param_inst, TREE_TYPE(decl));
-	      uint64_t size = inst->bitsize / 8;
-	      uint64_t id;
-	      if (state->decl2id.contains(decl))
-		id = state->decl2id.at(decl);
-	      else
+	      id = state->next_local_mem_id();
+	      state->decl2id.insert({decl, id});
+	    }
+	  Inst *mem = build_memory_inst(id, size, 0, false);
+	  Op store_op = BYTES_BIG_ENDIAN ? Op::STORE_BE : Op::STORE_LE;
+	  bb->build_inst(store_op, mem, inst);
+	  parm_decl2mem.insert({decl, mem});
+	}
+      else
+	tree2instruction.insert({decl, param_inst});
+
+      // Pointers cannot point to local variables or to the this pointer
+      // in constructors.
+      // TODO: Update all pointer UB checks for this.
+      if (POINTER_TYPE_P(TREE_TYPE(decl)))
+	{
+	  if (TYPE_RESTRICT(TREE_TYPE(decl)))
+	    {
+	      if (role == Function_role::src || role == Function_role::ver)
 		{
-		  id = state->next_local_mem_id();
-		  state->decl2id.insert({decl, id});
+		  // Create a new memory object that is only used for this
+		  // restrict pointer.
+		  uint64_t restrict_id = state->next_global_mem_id();
+		  Inst *mem =
+		    build_memory_inst(restrict_id, ANON_MEM_SIZE, MEM_KEEP);
+
+		  // We force the Op::PARAM to use this memory by making all
+		  // other memory ID UB instead of just setting it to the
+		  // memory directly -- this is needed to ensure we test
+		  // with different alignment/sizes.
+		  Inst *id1 = extract_id(bb, param_inst);
+		  Inst *id2 = extract_id(bb, mem);
+		  build_ub_assume(bb, bb->build_inst(Op::NE, id1, id2));
+		  state->restrict_ids.push_back(id2);
 		}
-	      Inst *mem = build_memory_inst(id, size, 0, false);
-	      Op store_op = BYTES_BIG_ENDIAN ? Op::STORE_BE : Op::STORE_LE;
-	      bb->build_inst(store_op, mem, inst);
-	      parm_decl2mem.insert({decl, mem});
 	    }
 	  else
-	    tree2instruction.insert({decl, param_inst});
+	    pointer_args.push_back({param_inst, decl});
+	}
 
-	  // Pointers cannot point to local variables or to the this pointer
-	  // in constructors.
-	  // TODO: Update all pointer UB checks for this.
-	  if (POINTER_TYPE_P(TREE_TYPE(decl)))
-	    {
-	      if (TYPE_RESTRICT(TREE_TYPE(decl)))
-		{
-		  if (role == Function_role::src || role == Function_role::ver)
-		    {
-		      // Create a new memory object that is only used for this
-		      // restrict pointer.
-		      uint64_t restrict_id = state->next_global_mem_id();
-		      Inst *mem =
-			build_memory_inst(restrict_id, ANON_MEM_SIZE, MEM_KEEP);
+      // Constrain the value for non-pointers. Pointers must wait until
+      // all parameters have been processed so we have found all restrict
+      // pointers.
+      if (!POINTER_TYPE_P(TREE_TYPE(decl)))
+	constrain_src_value(param_inst, TREE_TYPE(decl));
 
-		      // We force the Op::PARAM to use this memory by making all
-		      // other memory ID UB instead of just setting it to the
-		      // memory directly -- this is needed to ensure we test
-		      // with different alignment/sizes.
-		      Inst *id1 = extract_id(bb, param_inst);
-		      Inst *id2 = extract_id(bb, mem);
-		      build_ub_assume(bb, bb->build_inst(Op::NE, id1, id2));
-		      state->restrict_ids.push_back(id2);
-		    }
-		}
-	      else
-		pointer_args.push_back({param_inst, decl});
-	    }
+      // Params marked "nonnull" is UB if NULL.
+      if (POINTER_TYPE_P(TREE_TYPE(decl))
+	  && nonnullargs
+	  && (bitmap_empty_p(nonnullargs)
+	      || bitmap_bit_p(nonnullargs, param_number)))
+	{
+	  Inst *zero = bb->value_inst(0, param_inst->bitsize);
+	  Inst *cond = bb->build_inst(Op::EQ, param_inst, zero);
+	  build_ub_assume(bb, cond);
+	}
 
-	  // Constrain the value for non-pointers. Pointers must wait until
-	  // all parameters have been processed so we have found all restrict
-	  // pointers.
-	  if (!POINTER_TYPE_P(TREE_TYPE(decl)))
-	    constrain_src_value(param_inst, TREE_TYPE(decl));
+      if (POINTER_TYPE_P(TREE_TYPE(decl)))
+	tree2prov.insert({decl, extract_id(bb, param_inst)});
 
-	  // Params marked "nonnull" is UB if NULL.
-	  if (POINTER_TYPE_P(TREE_TYPE(decl))
-	      && nonnullargs
-	      && (bitmap_empty_p(nonnullargs)
-		  || bitmap_bit_p(nonnullargs, param_number)))
-	    {
-	      Inst *zero = bb->value_inst(0, param_inst->bitsize);
-	      Inst *cond = bb->build_inst(Op::EQ, param_inst, zero);
-	      build_ub_assume(bb, cond);
-	    }
-
-	  if (POINTER_TYPE_P(TREE_TYPE(decl)))
-	    tree2prov.insert({decl, extract_id(bb, param_inst)});
-
-	  // VRP
-	  // If there are recorded data, we get a constant value, and a mask
-	  // indicating which bits varies. For example, for a funcion
-	  //   static void foo(uint16_t x);
-	  // is called as
-	  //   foo(0xfffe);
-	  //   foo(0xf0ff);
-	  // we get value == 0xf0fe and mask == 0xf01
-	  tree value;
-	  widest_int mask;
-	  if (ipcp_get_parm_bits(decl, &value, &mask))
-	    {
-	      Inst *m_inst = get_widest_int_inst(bb, mask, param_inst->bitsize);
-	      m_inst = bb->build_inst(Op::NOT, m_inst);
-	      Inst *v_inst = tree2inst(value);
-	      Inst *and_inst = bb->build_inst(Op::AND, param_inst, m_inst);
-	      Inst *cond = bb->build_inst(Op::NE, v_inst, and_inst);
-	      build_ub_assume(bb, cond);
-	    }
+      // VRP
+      // If there are recorded data, we get a constant value, and a mask
+      // indicating which bits varies. For example, for a funcion
+      //   static void foo(uint16_t x);
+      // is called as
+      //   foo(0xfffe);
+      //   foo(0xf0ff);
+      // we get value == 0xf0fe and mask == 0xf01
+      tree value;
+      widest_int mask;
+      if (ipcp_get_parm_bits(decl, &value, &mask))
+	{
+	  Inst *m_inst = get_widest_int_inst(bb, mask, param_inst->bitsize);
+	  m_inst = bb->build_inst(Op::NOT, m_inst);
+	  Inst *v_inst = tree2inst(value);
+	  Inst *and_inst = bb->build_inst(Op::AND, param_inst, m_inst);
+	  Inst *cond = bb->build_inst(Op::NE, v_inst, and_inst);
+	  build_ub_assume(bb, cond);
 	}
 
       param_number++;
